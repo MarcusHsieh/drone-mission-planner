@@ -29,7 +29,9 @@ the whole selection with that sensor. It shows the length, the time and the
 number of batteries. On the east field this is about 5.7 km and 11 batteries
 for the magnetometer, and 11.4 km and 42 batteries for GPR, by the
 placeholder energy model. Full-path runs only have an estimate for now. They
-need the area split into one-battery pieces, which isn't built.
+need a low strip coverage path with readings along it, which isn't built.
+Splitting into one-battery legs is built (sweeps use it, see
+[Coverage planning](coverage-planning.md#sweeps-too-big-for-one-battery)), so that part is ready for them.
 
 Stages 2 to 4 have a **Skip** button (and the agent has `skip_stage`), for a
 short demo. The map is done when every stage is done or skipped.

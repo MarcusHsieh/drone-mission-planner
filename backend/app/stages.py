@@ -11,8 +11,10 @@ This is what the Plan panel shows and what the agent offers next. Stages 2 to
 4 can be skipped (for a short demo). Each confirm stage also carries the "full
 path" alternative (cover the whole selection with that sensor) with its
 estimate, which is why suspects-only is the default: a 1 m strip at 1 m/s
-over a sports field is hours of flying. Full-path runs need area splitting
-into one-battery pieces, which isn't built yet, so they are estimate-only.
+over a sports field is hours of flying. Full-path runs need a
+low, 0.5 to 1 m strip coverage path and readings along it, which aren't built
+yet (sweeps already split into one-battery legs, sweep_split.py), so they are
+estimate-only.
 """
 
 from __future__ import annotations

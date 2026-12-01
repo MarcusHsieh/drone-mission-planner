@@ -68,9 +68,9 @@ TOOLS: list[dict[str, Any]] = [
         "name": "plan_scan",
         "description": (
             "Plan a sweep (scan run) that looks for suspect objects: replaces the selection with the given survey areas, "
-            "plans the coverage path, focuses the map, and estimates the energy against one battery. Returns the "
-            "route, whether it fits on one battery, and the estimate per area so you can split a scan that doesn't "
-            "fit. When it fits, a Fly button appears under your reply; only the user can press it."
+            "plans the coverage path, focuses the map, and estimates the energy against one battery. A sweep too big for "
+            "one battery is split into legs that each fit, with a charge stop on the dock between them (sweep_legs). "
+            "A Fly button appears under your reply."
         ),
         "input_schema": {
             "type": "object",
@@ -177,9 +177,9 @@ The survey plan (the Plan panel), for surface-laid mine survey; the drone only d
 4. GPR on the suspects (swap again): sees plastic and metal, slower, false alarms from rocks and roots.
 5. Hand off the probability map. Each reading raises or lowers a suspect's probability. Never call an area "cleared": say "surveyed, nothing found".
 Stages 2 to 4 can be skipped (skip_stage) when the user asks, for example for a short demo; plan_confirm then picks the next stage that isn't skipped. get_tasks shows the clock, the thermal quality now and the skipped stages.
-The drone carries one swappable sensor at a time; swaps happen on the dock and take about a minute and a half. When offering a confirm stage, give the choice: suspects only (recommended, quote legs and time) or the full path (quote full_path length, time and batteries; say it isn't flyable yet because it needs area splitting). Every sensor in this build is simulated, the cameras included; say so if asked.
+The drone carries one swappable sensor at a time; swaps happen on the dock and take about a minute and a half. When offering a confirm stage, give the choice: suspects only (recommended, quote legs and time) or the full path (quote full_path length, time and batteries; say it isn't flyable yet: it needs a low strip coverage path that isn't built). Every sensor in this build is simulated, the cameras included; say so if asked.
 - The user places hidden targets on the map (simulated surface-laid objects). Their positions are hidden from you and from the planner until a sweep finds them.
-- A sweep (the only kind of coverage flight) flies a coverage path with the camera on. For "sweep the east field", "survey the east field" or "scan the east field" call plan_scan. If it doesn't fit on one battery, say so and offer separate scans (use per_area to group areas that fit). The user presses Fly.
+- A sweep (the only kind of coverage flight) flies a coverage path with the camera on. For "sweep the east field", "survey the east field" or "scan the east field" call plan_scan. If it doesn't fit on one battery, it flies as several legs with a charge stop between each (sweep_legs, charge_stops): say how many legs and roughly how long each is. The user presses Fly once for all of them.
 - Found objects become suspects (pending tasks). For "confirm what we found" call plan_confirm and report the legs and charge stops. The user presses Fly (or Run queue in the Tasks panel).
 - Use get_tasks for status. Battery numbers come from an uncalibrated placeholder model; call them estimates.
 
@@ -272,10 +272,10 @@ class Agent:
                 return {"error": "No matching groups to preview. Select cells first."}
             actions.append({"type": "preview", "group_ids": done})
             out = {"previewed": done, **self._groups_brief()}
-            fits = self._sweep_fits()
-            if fits is False:
-                out["fits_one_battery"] = False
-            else:
+            split = self._sweep_split()
+            if split is not None:
+                out.update(split)
+            if not (split or {}).get("error"):
                 self._offer(actions, "sweep")
             return out
         return {"error": f"Unknown tool {name}"}
@@ -315,13 +315,11 @@ class Agent:
             e = estimate_leg(model, route["waypoints"][1:-1], 0.0, model.cruise_alt_m)
             out.update(
                 est_minutes=round(e.time_s / 60, 1),
-                est_mah=round(e.mah),
-                usable_mah_per_battery=round(model.usable_mah),
-                fits_one_battery=e.mah <= model.usable_mah,
                 per_area=per_area,
-                note="Scans fly as one flight with no charge stops. Energy is an uncalibrated estimate.",
+                note="Energy is an uncalibrated estimate.",
+                **(self._sweep_split() or {}),
             )
-        if out.get("fits_one_battery", True):
+        if not out.get("error"):
             self._offer(actions, "sweep")
         if self.field is not None:
             out["camera_footprint_m"] = self.field.snapshot()["camera"]["footprint_m"]
@@ -390,13 +388,22 @@ class Agent:
         self._offers.discard(key)
         return {"started": what, "sensor": sensor, **(r or {})}
 
-    def _sweep_fits(self) -> bool | None:
-        """Whether the previewed route fits on one battery (None without an energy model)."""
+    def _sweep_split(self) -> dict | None:
+        """The previewed route against the battery: whether it fits, and the legs it
+        flies as if not (sweep_split.py). None without an energy model."""
+        from .sweep_split import plan_summary
+
         model = self.tasks.model if self.tasks is not None else None
         route = self.state.route()
         if model is None or not route:
             return None
-        return estimate_leg(model, route["waypoints"][1:-1], 0.0, model.cruise_alt_m).mah <= model.usable_mah
+        p = plan_summary(route["waypoints"], model)
+        out = {"fits_one_battery": p["fits_one_battery"], "est_mah": p["est_mah"], "usable_mah_per_battery": round(model.usable_mah)}
+        if p.get("error"):
+            out["error"] = p["error"]
+        elif not p["fits_one_battery"]:
+            out.update(sweep_legs=p["legs"], charge_stops=p["charge_stops"])
+        return out
 
     def _area_ids(self, raw) -> tuple[list[int], dict | None]:
         ids = sorted({int(a) for a in (raw or [])})
@@ -464,6 +471,8 @@ class Agent:
             )
         elif kind == "sweep_done":
             what = f"Sweep {facts['index']} {'was aborted' if facts.get('aborted') else 'just finished'}: {facts['found']} new suspect(s) found."
+            if facts.get("legs", 1) > 1:
+                what += f" It flew {facts.get('legs_flown', 0)} of {facts['legs']} legs, charging on the dock between them."
             if facts.get("thermal_readings"):
                 what += f" It flew in a good thermal window and read {facts['thermal_readings']} suspect(s) with thermal."
             nxt = (

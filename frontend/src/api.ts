@@ -42,8 +42,28 @@ export interface MissionState {
   total_cells: number;
   total_area_m2: number;
   groups: Group[];
-  route: { order: number[]; total_m: number; survey_m: number; transit_m: number; est_time_s: number; path: LonLat[] } | null;
+  route: {
+    order: number[];
+    total_m: number;
+    survey_m: number;
+    transit_m: number;
+    est_time_s: number;
+    path: LonLat[];
+    /** The sweep against one battery: too big a sweep flies as legs with charge stops (sweep_split.py). */
+    sweep?: SweepSplit;
+  } | null;
   assumptions: { altitude_m: number; sidelap: number; pass_spacing_m: number; speed_ms: number };
+}
+
+export interface SweepSplit {
+  fits_one_battery: boolean;
+  est_mah: number;
+  usable_mah_per_battery?: number;
+  legs: { route_m: number; mah: number; minutes: number }[];
+  charge_stops?: number;
+  /** Where each leg ends and the next one starts. */
+  cuts?: LonLat[];
+  error?: string;
 }
 
 export interface AgentReply {

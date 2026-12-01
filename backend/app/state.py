@@ -24,6 +24,7 @@ class MissionState:
     previews: dict[int, planner.Preview] = field(default_factory=dict)
     version: int = 0
     lock: threading.RLock = field(default_factory=threading.RLock)
+    model: object | None = None  # energy.EnergyModel, set by the app: lets the route say how many sweep legs it needs
 
     # -- edits ---------------------------------------------------------------
     def edit(self, op: str, cells: set[Cell]) -> int:
@@ -153,6 +154,12 @@ class MissionState:
                     "transit_m": round(r["transit_m"]),
                     "est_time_s": round(r["est_time_s"]),
                 }
+                if self.model is not None:
+                    from .sweep_split import plan_summary
+
+                    split = plan_summary(r["waypoints"], self.model)
+                    split["cuts"] = [frame.to_lonlat(x, y) for x, y in split.get("cuts", [])]
+                    route["sweep"] = split
                 if include_cells:
                     route["path"] = [frame.to_lonlat(x, y) for x, y in r["waypoints"]]
             return {

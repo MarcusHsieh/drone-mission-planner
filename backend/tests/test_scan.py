@@ -141,3 +141,31 @@ def test_thermal_resweep_skips_and_window_prompt(monkeypatch):
         c.post("/api/field/divots", json={"op": "clear"})
         c.post("/api/queue/clear")
         c.post("/api/selection", json={"op": "clear"})
+
+
+def test_sweep_too_big_for_one_battery_flies_in_legs(monkeypatch):
+    """The whole site doesn't fit one battery: Fly sweeps it in legs with a charge stop between."""
+    monkeypatch.setattr(config, "SIM_SPEEDUP", 60.0)
+    fast = dataclasses.replace(appmain.tasks.model, charge_speedup=1e6)
+    monkeypatch.setattr(appmain.tasks, "model", fast)
+    monkeypatch.setattr(appmain.tasks.charger, "model", fast)
+    with TestClient(appmain.app) as c:
+        c.post("/api/queue/clear")
+        c.post("/api/field/divots", json={"op": "clear"})
+        c.post("/api/selection", json={"op": "clear"})
+        c.post("/api/field/divots", json={"op": "scatter", "count": 6, "areas": [1, 2], "seed": 5, "clutter": 0})
+        cells = set().union(*[appmain.site.area_cells(a) for a in appmain.site.areas])
+        c.post("/api/selection", json={"op": "set", "cells": [list(x) for x in cells]})
+        st = c.post("/api/preview", json={}).json()
+        sweep = st["route"]["sweep"]
+        assert sweep["fits_one_battery"] is False and sweep["charge_stops"] >= 1 and len(sweep["cuts"]) == sweep["charge_stops"]
+        r = c.post("/api/fly").json()
+        assert r["legs"] == sweep["charge_stops"] + 1
+        s = _wait(c, lambda s: not s["field"]["scanning"] and s["field"]["last_scan"], timeout=180)
+        ls = s["field"]["last_scan"]
+        assert ls["legs_flown"] == ls["legs"] == r["legs"] and not ls["aborted"]
+        # Every placed object is in the selection, and the legs together cover all of it.
+        assert ls["not_covered"] == 0 and len(s["tasks"]) == len(s["field"]["placed"])
+        c.post("/api/field/divots", json={"op": "clear"})
+        c.post("/api/queue/clear")
+        c.post("/api/selection", json={"op": "clear"})

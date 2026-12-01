@@ -286,7 +286,7 @@ function drawStages(s: QueueState) {
       } else if ((st.id === "magnetometer" || st.id === "gpr") && !["running", "done", "skipped"].includes(st.status)) {
         const fp = st.full_path!;
         actions = `<button class="small" data-stage-fly="${st.id}" ${busy || !st.todo ? "disabled" : ""}>Fly on ${st.todo ?? 0} suspects</button>
-          <button class="small ghost" disabled title="Covering ${esc(fp.where)} with a ${st.id === "gpr" ? "0.5" : "1"} m strip. Needs splitting the area into one-battery pieces, which isn't built yet.">Full path: ${fmtFullPath(fp)}</button>`;
+          <button class="small ghost" disabled title="Covering ${esc(fp.where)} with a ${st.id === "gpr" ? "0.5" : "1"} m strip. Needs a low strip coverage path, which isn't built yet.">Full path: ${fmtFullPath(fp)}</button>`;
       }
       if (SKIPPABLE.has(st.id) && st.status !== "running" && st.status !== "done")
         actions += `<button class="small ghost" data-stage-skip="${st.id}" data-skip="${st.status === "skipped" ? "0" : "1"}">${st.status === "skipped" ? "Unskip" : "Skip"}</button>`;

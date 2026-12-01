@@ -1,7 +1,7 @@
 import maplibregl, { GeoJSONSource, LngLatBoundsLike, Map as MLMap } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./style.css";
-import { api, AgentReply, FlightEvent, SiteInfo, Group, MissionState, Telemetry } from "./api";
+import { api, AgentReply, FlightEvent, SweepSplit, SiteInfo, Group, MissionState, Telemetry } from "./api";
 import { LocalFrame } from "./geo";
 import { Flight3D } from "./view3d";
 import { Dashboard } from "./layout";
@@ -137,6 +137,9 @@ function addDynamicLayers() {
   map.addLayer({ id: "path-casing", type: "line", source: "route", filter: ["==", ["get", "kind"], "path"], layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#0f172a", "line-width": 4.5, "line-opacity": 0.7 } });
   map.addLayer({ id: "path", type: "line", source: "route", filter: ["==", ["get", "kind"], "path"], layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": ["get", "color"], "line-width": 2.5 } });
 
+  // Where a sweep too big for one battery splits into legs: one leg lands to charge, the next takes off from there.
+  map.addLayer({ id: "sweep-cuts", type: "circle", source: "route", filter: ["==", ["get", "kind"], "cut"], paint: { "circle-radius": 7, "circle-color": "#0f172a", "circle-stroke-color": "#f8fafc", "circle-stroke-width": 3 } });
+
   map.addSource("trail", { type: "geojson", data: emptyFC() });
   map.addLayer({ id: "trail", type: "line", source: "trail", paint: { "line-color": "#f8fafc", "line-width": 2, "line-opacity": 0.9 } });
 
@@ -221,6 +224,9 @@ function renderState(s: MissionState) {
       }
     }
     if (s.route) routeFeatures.unshift({ type: "Feature", properties: { kind: "route" }, geometry: { type: "LineString", coordinates: s.route.path } });
+    (s.route?.sweep?.cuts ?? []).forEach((c, k) =>
+      routeFeatures.push({ type: "Feature", properties: { kind: "cut", leg: k + 1 }, geometry: { type: "Point", coordinates: c } }),
+    );
     (map.getSource("cells") as GeoJSONSource).setData({ type: "FeatureCollection", features: cellFeatures });
     (map.getSource("route") as GeoJSONSource).setData({ type: "FeatureCollection", features: routeFeatures });
     flight3d?.setRoute(
@@ -250,11 +256,19 @@ function renderGroups(s: MissionState) {
   }
   const r = s.route;
   $("#route").innerHTML = r
-    ? `<b>Route preview:</b> ${fmtInt(r.total_m)} m total (${fmtInt(r.survey_m)} m of passes, ${fmtInt(r.transit_m)} m to and from the dock), about ${fmtTime(r.est_time_s)} at ${s.assumptions.speed_ms} m/s. Passes ${s.assumptions.pass_spacing_m} m apart (${s.assumptions.altitude_m} m altitude, ${Math.round(s.assumptions.sidelap * 100)}% sidelap). Estimates; one flight, no charge stops.`
+    ? `<b>Route preview:</b> ${fmtInt(r.total_m)} m total (${fmtInt(r.survey_m)} m of passes, ${fmtInt(r.transit_m)} m to and from the dock), about ${fmtTime(r.est_time_s)} at ${s.assumptions.speed_ms} m/s. Passes ${s.assumptions.pass_spacing_m} m apart (${s.assumptions.altitude_m} m altitude, ${Math.round(s.assumptions.sidelap * 100)}% sidelap). Estimates. ${sweepLegsText(r.sweep)}`
     : s.groups.length
       ? `Pass spacing ${s.assumptions.pass_spacing_m} m at ${s.assumptions.altitude_m} m altitude. Click Preview path to draw the passes.`
       : "";
   updateButtons();
+}
+
+function sweepLegsText(sw: SweepSplit | undefined): string {
+  if (!sw) return "";
+  if (sw.error) return `<span class="warn">${esc(sw.error)}</span>`;
+  if (sw.fits_one_battery) return "Fits one battery: one flight.";
+  const legs = sw.legs.map((l, k) => `leg ${k + 1}: ${fmtInt(l.route_m)} m, ~${l.minutes} min`).join("; ");
+  return `<b>Too big for one battery</b> (${fmtInt(sw.est_mah)} of ${fmtInt(sw.usable_mah_per_battery ?? 0)} mAh usable): Fly sweeps it in ${sw.legs.length} legs with ${sw.charge_stops} charge stop${sw.charge_stops === 1 ? "" : "s"} on the dock (${legs}). Dark ringed dots on the map mark where one leg ends and the next starts.`;
 }
 
 function groupCard(g: Group): string {
@@ -390,9 +404,10 @@ function offerFly(msg: HTMLElement, o: FlyOffer) {
   btn.className = "chat-fly";
   const sensor = o.sensor ? sensorName(o.sensor) : "";
   const lower = sensor === "GPR" ? sensor : sensor.toLowerCase();
-  btn.textContent = o.what === "sweep" ? "Fly sweep (RGB + thermal)" : `Fly ${lower} on ${o.suspects ?? ""} suspects`.replace("  ", " ");
+  const legs = state?.route?.sweep?.legs.length ?? 1;
+  btn.textContent = o.what === "sweep" ? `Fly sweep (RGB + thermal)${legs > 1 ? `, ${legs} legs` : ""}` : `Fly ${lower} on ${o.suspects ?? ""} suspects`.replace("  ", " ");
   btn.title = o.what === "sweep"
-    ? "Fly the previewed sweep now (same as Fly in the Flight panel)"
+    ? `Fly the previewed sweep now (same as Fly in the Flight panel)${legs > 1 ? `: ${legs} legs, landing to charge between them` : ""}`
     : `Swap to the ${lower} on the dock if needed, then visit each suspect, with charge stops`;
   const offer = { btn, what: o.what, used: false };
   btn.addEventListener("click", async () => {
@@ -419,7 +434,7 @@ function offerFly(msg: HTMLElement, o: FlyOffer) {
     fp.className = "ghost";
     fp.disabled = true;
     fp.textContent = `Full path: ${fmtFullPath(o.full_path)}`;
-    fp.title = "Covering the whole area with this sensor needs splitting it into one-battery pieces, which isn't built yet.";
+    fp.title = "Covering the whole area with this sensor needs a low strip coverage path, which isn't built yet. (Splitting into one-battery legs is built for sweeps.)";
     row.appendChild(fp);
   }
   msg.appendChild(row);
@@ -693,7 +708,7 @@ function setView(mode: ViewMode) {
 // while they load and stay if Google fails. Nothing 3D is fetched until the
 // first switch to 3D or Chase, and Google is never contacted under Map.
 const GROUND_OVERLAYS = ["area-fill", "area-line", "parking-line", "building-line",
-  "cells-fill", "cells-outline", "route-transit", "path-casing", "path", "trail", "legs-planned", "legs-flown", "placed", "divots"];
+  "cells-fill", "cells-outline", "route-transit", "path-casing", "path", "sweep-cuts", "trail", "legs-planned", "legs-flown", "placed", "divots"];
 let buildingsRequested = false;
 let basemap: "satellite" | "map" = "satellite";
 /** Google photorealistic 3D is wanted: a 3D view with the Satellite basemap. */

@@ -172,12 +172,39 @@ rounds of 2-opt).
   airframe. Hops between pieces and between groups get no extra turn penalty.
 - **No wind, no altitude changes, no obstacles.** Trees, flagsticks and
   no-fly areas aren't modeled. The path is 2D at a fixed altitude.
-- **Single battery.** The route is assumed to fit on one charge. Splitting it
-  into sorties with charge stops at the dock comes in M2 and M3, and will need
-  `plan_tour` to cope with a length limit per sortie.
+- **Splitting is greedy and comes after the tour.** A route too big for one
+  battery is cut along the planned path (below), not re-planned per leg. The
+  tour order is chosen for one flight, so the legs aren't the cheapest
+  possible split, and the last leg is often short. Cuts can fall mid-pass.
 - **Every number is a placeholder.** Altitude, field of view, sidelap, speed
   and turn time are set in `planner.py` until the camera and airframe are
   chosen. The UI shows the current values (`/api/state` → `assumptions`).
+
+## Sweeps too big for one battery
+
+The planner flies the previewed route as one sweep when it fits one battery.
+When it doesn't, `sweep_split.py` cuts it into **legs**:
+
+1. Walk the coverage path from its start. A leg keeps taking waypoints while
+   "dock, those waypoints, back to the dock" still fits one pack's usable
+   charge (the same energy model and margin as the task queue).
+2. When the next waypoint would overflow, the leg ends partway along that
+   segment, at the farthest point that still fits (bisection).
+3. The next leg starts from that same point. Legs share their cut points, so
+   every metre of the coverage path is flown once and no strip is skipped.
+4. Pressing **Fly** once flies every leg: take off, fly the leg's stretch,
+   land, wait on the dock until the pack holds the next leg plus the reserve,
+   and go again. Abort stops the rest.
+
+The route preview says how many legs and charge stops a sweep needs, and the
+map marks each cut with a dark ringed dot. The agent's `plan_scan` and
+`preview_path` return the same legs. By the placeholder model the whole
+site (west and east fields) is two legs; each field alone is one.
+
+| Code | What it does |
+| --- | --- |
+| [`sweep_split.py`](../../backend/app/sweep_split.py) | `split_sweep` (the cut), `plan_summary` (what the UI and agent see) |
+| `DivotField.start_scan(..., legs=)` in [`scan.py`](../../backend/app/scan.py) | Flies the legs in turn with the camera on, charging between them |
 
 ## Further reading
 
