@@ -1,43 +1,57 @@
 # Drone Mission Planner
 
-An autonomous drone that finds and repairs divots on a golf course and
-recharges itself on a dock between flights, and the mission planner that
-plans and supervises its work. A person picks the areas (on a map or by
-asking the built-in Claude agent) and starts every flight; the drone scans
-for divots, the planner turns them into a repair queue split into
-one-battery legs, and the drone lands on the dock to charge between legs.
+An autonomous data collection platform: a drone that surveys an area again
+and again by itself, swaps the sensor it carries for the job, and recharges
+on a dock between flights, plus the mission planner that plans and
+supervises its work. The motivation is long-term or repetitive survey, where
+sending people out every time is slow, costly or dangerous.
 
-The test course is the front nine of **San Ramon Golf Club** (OSM relation
-[3566976](https://www.openstreetmap.org/relation/3566976)), with the dock at
-the hole 1 back tee (37.733897, -121.929056).
+The demonstration use is **surface-laid mine and IED survey** for a military
+unit: an RGB camera sweep with an object detector flags suspects, the drone
+swaps on the dock to a confirm sensor (a thermal camera, or a mocked
+ground-penetrating radar or magnetometer with simulated readings), revisits
+each suspect, and the planner fuses the readings into a probability per
+location. More sensors on the same spot means more confidence. The drone
+only detects, labels and maps; it never disarms or touches anything. A
+person draws the area and approves every flight.
 
 ## System at a glance
 
 ```mermaid
 flowchart LR
-  OP(["Operator"]) --> APP["Mission planner<br/>web app + Claude agent"]
-  APP <-- "MAVLink over 5.8 GHz<br/>(video down)" --> DRONE["10-inch quad<br/>ArduPilot on Sequre H743 V2<br/>divot sensor stack"]
+  OP(["Operator"]) --> APP["Mission planner<br/>web app + Claude agent<br/>probability map"]
+  APP <-- "MAVLink over 5.8 GHz<br/>(readings, commands)" --> DRONE["10-inch quad<br/>ArduPilot on Sequre H743 V2<br/>downward RGB camera<br/>+ one swappable confirm sensor"]
+  DRONE -- "video down" --> DET["Object detector<br/>on the ground PC"]
+  DET -- "suspects" --> APP
   PILOT(["Safety pilot"]) -. "ELRS 2.4 GHz override" .-> DRONE
-  DOCK["Charging dock"] == "charges between legs" ==> DRONE
+  DOCK["Dock: charging bays<br/>+ sensor modules"] == "charges, swaps sensors" ==> DRONE
   APP <-. "today: MAVLink TCP" .-> SITL["ArduPilot SITL<br/>or built-in sim"]
 ```
 
 - [System overview](docs/system-overview.md): the simplified block diagram,
   for readers who don't need port names (stakeholders, judges, new teammates).
 - [System block diagram](docs/system-block-diagram.md): the technical one,
-  with every flight-controller port, protocol, power rail and the planner's
-  software blocks, plus the open hardware decisions.
+  with every flight-controller port, protocol, data rate and power rail, the
+  sensor module swap design, what each sensor can really detect, and the
+  open decisions.
+- [D13](docs/decisions.md#d13-pivot-to-an-autonomous-survey-platform-with-mine-survey-as-the-demo):
+  why the project pivoted, and the follow-up code work.
 
-**Status (2026-12-01):** the planner, agent, scan, repair queue and charge
-stops run end to end on the built-in sim and on ArduPilot SITL. The airframe
-(Sequre BKLI10 kit, Sequre H743 V2 flight controller, Wyvern Link OpenIPC
-video and telemetry link, 6S pack) is being built and has not flown the
-planner yet. Precision landing on the dock and the repair payload are still
-open.
+**Status (2026-12-01):** the planner, agent, simulated detection pass, task
+queue and charge stops run end to end on the built-in sim and on ArduPilot
+SITL. They were built for the project's earlier use case, finding and
+repairing divots on a golf course, so the code, the test course and the demo
+script below still say "divots", "scan" and "repair" where the new design
+says "suspects", "sweep" and "confirm". Area partitioning, the probability
+map, simulated sensor readings and module swaps are not built yet. The
+airframe (Sequre BKLI10 kit, Sequre H743 V2 flight controller, Wyvern Link
+OpenIPC video and telemetry link, 6S pack) is being built and has not flown
+the planner yet. The automatic sensor swap and precision landing on the
+dock are the highest risks.
 
 ## The planner
 
-What it does:
+What it does today (golf-era terms; see the status above):
 
 - Satellite map with the OSM fairways, greens, tees, bunkers and hole lines.
 - A **3 m grid anchored at the dock** (cell `(i, j)` = `3i..3i+3` m east and
@@ -305,9 +319,15 @@ agent, SITL, the task queue) and a design decision log are in
 
 ## Not done yet
 
-Brush selection, the agent's `select_box` tool, charge stops for survey
-routes (the task queue has them; the Fly button doesn't), saved missions, and
-Docker for the planner itself. On the hardware side: flying the planner on
-the real drone over the Wyvern Link, precision landing and real charging on
-the dock, and the repair payload. See
-[Open items](docs/system-block-diagram.md#open-items).
+The survey redesign's planner work: area partitioning into one-battery
+sub-areas, simulated confirm-sensor readings, fusion and the probability
+map, sensor choice and module swap missions, the detector bridge, and
+renaming divots to suspects. The full list is under
+[D13](docs/decisions.md#d13-pivot-to-an-autonomous-survey-platform-with-mine-survey-as-the-demo).
+
+Also: brush selection, the agent's `select_box` tool, charge stops for
+survey routes (the task queue has them; the Fly button doesn't), saved
+missions, and Docker for the planner itself. On the hardware side: flying
+the planner on the real drone over the Wyvern Link, precision landing and
+real charging on the dock, the module latch and bays, and the thermal
+module. See [Open items](docs/system-block-diagram.md#open-items).

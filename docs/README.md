@@ -1,5 +1,10 @@
 # Project docs
 
+The project is an autonomous survey platform with surface-laid mine survey
+as its demonstration use (see [D13](decisions.md#d13-pivot-to-an-autonomous-survey-platform-with-mine-survey-as-the-demo)).
+The system pages describe that design. The concept pages describe the code
+as built, which still uses the earlier golf divot use case as its test data.
+
 These pages explain the ideas behind the drone mission planner and how this
 codebase applies them. They are written for three kinds of reader: teammates
 who need to change the code, advisors and graders who want to know why it
@@ -18,7 +23,7 @@ have what you need:
 | Page | What it covers |
 | --- | --- |
 | [System overview](system-overview.md) | The simplified block diagram: what each part of the system does and how a job runs, with no technical detail |
-| [System block diagram](system-block-diagram.md) | The technical block diagram: flight-controller ports and protocols, power distribution, the ground link, the planner's software blocks, and open hardware decisions |
+| [System block diagram](system-block-diagram.md) | The technical block diagram: flight-controller ports and protocols, data paths and bandwidth, power distribution, the planner's software blocks, fusion, the sensor module swap, what each sensor can detect, and open decisions |
 | [Coordinate frame and grid](concepts/coordinate-frame-and-grid.md) | The dock-centered local frame, the 3 m cell grid, and how cells become groups |
 | [Coverage path planning](concepts/coverage-planning.md) | Pass spacing, boustrophedon decomposition, sweep angle search, and tour ordering |
 | [Course data](concepts/course-data.md) | The OpenStreetMap snapshot and how fairways, greens and tees are matched to holes |
@@ -68,6 +73,13 @@ For setup, running the app and the demo script, see the [main README](../README.
 | **ELRS** | ExpressLRS, the 2.4 GHz radio between the safety pilot's handheld transmitter and the drone. |
 | **VTX / VRX** | Video transmitter on the drone (the Wyvern Link) and the ground receiver. Here the same 5.8 GHz link also carries MAVLink both ways. |
 | **BEC** | A voltage regulator that powers electronics from the pack (5 V, 10 V). |
+| **Suspect** | A location the RGB sweep flagged as a possible surface-laid mine or IED, with a probability. In today's code, a divot task plays this role. |
+| **Sweep** | A coverage flight with the RGB camera and detector, which creates suspects. Today's "scan run". |
+| **Confirm run** | Flights that revisit suspects with a confirm sensor and update their probabilities. Today's "repair" task queue. |
+| **Module** | A swappable confirm sensor with its own interface MCU, latched under the drone. One at a time. |
+| **Bay** | A place on the dock that holds one module, guides the drone's landing and has charge contacts. |
+| **Fusion** | Combining readings from several sensors on the same suspect into one probability (log-odds with measured likelihood ratios). |
+| **Sub-area** | A piece of the drawn survey area that one battery can cover, including the trip to and from the dock. |
 | **Vehicle link** | The code that flies one leg and reports progress: the built-in sim, or ArduPilot over MAVLink (SITL now, a real Pixhawk later). |
 
 ## Keeping these docs current
