@@ -29,6 +29,7 @@ from .sim import DroneSim
 from .sitl_drone import SitlDrone
 from .state import MissionState
 from .scan import DivotField
+from .sweep_split import split_sweep
 from .stages import SKIPPABLE, resweep_done, stages
 from .task_queue import TaskQueue
 from .w3w import W3WCache
@@ -48,6 +49,7 @@ tasks = TaskQueue(site, sim)
 # Divots you place (hidden from the planner) and the simulated camera that finds them.
 field = DivotField(site, tasks, sim)
 agent = Agent(site, state, tasks, field)
+state.model = tasks.model  # the route preview says how many one-battery sweep legs it needs
 
 
 @asynccontextmanager
@@ -72,8 +74,9 @@ class Flights:
         if not route:
             raise ValueError("Preview a path first.")
         areas = sorted({a for g in state.snapshot(include_cells=False)["groups"] for a in g["areas"]})
-        field.start_scan(route["waypoints"], areas)
-        return {"route_m": round(route["total_m"])}
+        legs = split_sweep(route["waypoints"], tasks.model)  # ValueError if part of it is out of reach
+        field.start_scan(route["waypoints"], areas, legs=[leg.waypoints for leg in legs])
+        return {"route_m": round(route["total_m"]), "legs": len(legs), "charge_stops": len(legs) - 1}
 
     async def start_confirm(self, sensor: str | None) -> dict:
         if field.scanning:

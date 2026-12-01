@@ -528,3 +528,35 @@ placeholder model. See [Sensors](concepts/sensors.md).
 confirmation that names the vehicle. Also revisit when area splitting lands,
 so full-path runs can fly, and when real sensor rates replace the
 placeholders.
+
+## D16. A sweep too big for one battery flies as legs
+
+**Status:** accepted (2026-12-01)
+
+**Decision.**
+- When the previewed sweep is more than one pack's usable charge, Fly splits
+  it into legs along the planned path (`sweep_split.py`). Each leg fits one
+  battery, takes off from the dock, and lands to charge before the next.
+- The cut is greedy: a leg goes as far along the path as one battery allows,
+  ending partway along a segment if needed, and the next leg starts from the
+  same point. Nothing is skipped or flown twice.
+- One Fly press flies every leg. The preview, the map (ringed dots at the
+  cuts) and the agent all show the legs and charge stops.
+
+**Why.** mj asked how a large area that doesn't fit the battery gets flown.
+Before this, a sweep was all or nothing and the user had to split it by
+hand, area by area. Cutting the already-planned path keeps the coverage
+planner unchanged and is easy to check: the legs together are exactly the
+original path.
+
+**Alternatives.**
+- Re-plan coverage per piece (split the area first, plan each piece). Gives
+  tidier legs that don't cut mid-pass, but needs `plan_tour` with a length
+  limit per sortie and more code.
+- Balance the legs (equal length) instead of greedy. Same number of legs; a
+  later tweak if a short last leg matters.
+
+**Revisit if** the energy model is calibrated (legs are filled to the
+estimate's limit, so its error decides how much reserve is really left), or
+when full-path confirm runs get a strip coverage path: they can reuse this
+split.

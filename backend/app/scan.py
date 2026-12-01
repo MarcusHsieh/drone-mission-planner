@@ -147,8 +147,10 @@ class DivotField:
         self.queue._changed()
 
     # -- scanning ----------------------------------------------------------------------
-    def start_scan(self, waypoints: list[tuple[float, float]], areas: list[int] | None = None) -> None:
-        """Fly the sweep route with the camera on."""
+    def start_scan(self, waypoints: list[tuple[float, float]], areas: list[int] | None = None, legs: list[list[tuple[float, float]]] | None = None) -> None:
+        """Fly the sweep route with the camera on. A route too big for one battery
+        comes as `legs` (sweep_split.py): each one takes off from the dock, flies
+        its stretch of the path and lands to charge before the next."""
         if self.scanning:
             raise RuntimeError("A sweep is already flying")
         if self.queue.running:
@@ -159,17 +161,17 @@ class DivotField:
         self.abort_requested = False
         self.scan_count += 1
         self._areas = areas or []
-        self._task = asyncio.create_task(self._watch(waypoints))
+        self._task = asyncio.create_task(self._watch(legs or [waypoints]))
 
-    async def _watch(self, waypoints: list[tuple[float, float]]) -> None:
+    async def _watch(self, legs: list[list[tuple[float, float]]]) -> None:
         seen_now: set[str] = set()
         found: list[str] = []
         missed: list[str] = []
         read_again: list[str] = []  # suspects from earlier sweeps that this one passed over
         thermal = self.clock.snapshot()
-        last: tuple[float, float] | None = None
         alt_min = MIN_ALT_FRAC * planner.ALTITUDE_M
         started = False
+        legs_flown = 0
         frame = self.site.frame
         try:
             # The sweep flies RGB + thermal: swap to thermal on the dock first if something else is on.
@@ -177,66 +179,77 @@ class DivotField:
             if not await self.queue.rack.mount("thermal", lambda: self.abort_requested):
                 self.queue.phase, self.queue.message = "idle", "Sweep aborted during the sensor swap."
                 return
-            # The dock charges passively; wait only if the pack is short of this flight plus the reserve.
-            model = self.queue.model
-            est = estimate_leg(model, waypoints[1:-1], 0.0, model.cruise_alt_m)
-            self.waiting = True
-            if not await self.queue.wait_for_charge(est.mah, "the sweep", lambda: self.abort_requested):
-                self.queue.phase, self.queue.message = "idle", "Sweep aborted before takeoff."
-                return
-            self.queue.phase, self.queue.message = "idle", "Sweeping with the camera on."
-            self.queue._changed()
-            try:
-                async with self.queue.charger.launching():
-                    self.link.start(waypoints)
-            except RuntimeError as e:
-                self._log(f"Sweep could not start: {e}", vitals.ERROR)
-                return
-            finally:
-                self.waiting = False
-            while True:
-                flying = self.link.flying
-                started = started or flying
-                if started and not flying:
-                    break
-                tel = self.link.telemetry()
-                here = frame.to_xy(tel["lon"], tel["lat"])
-                if tel.get("armed") and tel["alt_m"] >= alt_min:
-                    half = footprint_m(tel["alt_m"]) / 2
-                    seg = LineString([last, here]) if last and last != here else Point(here)
-                    for d in self.placed.values():
-                        if d.id in seen_now:
-                            continue
-                        if self._found(d):
+            for k, waypoints in enumerate(legs):
+                of = f" (leg {k + 1} of {len(legs)})" if len(legs) > 1 else ""
+                # The dock charges passively; wait only if the pack is short of this leg plus the reserve.
+                model = self.queue.model
+                est = estimate_leg(model, waypoints[1:-1], 0.0, model.cruise_alt_m)
+                self.waiting = True
+                if not await self.queue.wait_for_charge(est.mah, f"the sweep{of}", lambda: self.abort_requested):
+                    self.queue.phase, self.queue.message = "idle", f"Sweep aborted before takeoff{of}."
+                    return
+                self.queue.phase, self.queue.message = "idle", f"Sweeping with the camera on{of}."
+                self.queue._changed()
+                try:
+                    async with self.queue.charger.launching():
+                        self.link.start(waypoints)
+                except RuntimeError as e:
+                    self._log(f"Sweep could not start: {e}", vitals.ERROR)
+                    return
+                finally:
+                    self.waiting = False
+                if len(legs) > 1:
+                    self._log(f"Sweep {self.scan_count}: leg {k + 1} of {len(legs)} took off")
+                leg_started = False
+                last: tuple[float, float] | None = None
+                while True:
+                    flying = self.link.flying
+                    leg_started = leg_started or flying
+                    started = started or flying
+                    if leg_started and not flying:
+                        break
+                    tel = self.link.telemetry()
+                    here = frame.to_xy(tel["lon"], tel["lat"])
+                    if tel.get("armed") and tel["alt_m"] >= alt_min:
+                        half = footprint_m(tel["alt_m"]) / 2
+                        seg = LineString([last, here]) if last and last != here else Point(here)
+                        for d in self.placed.values():
+                            if d.id in seen_now:
+                                continue
+                            if self._found(d):
+                                if seg.distance(Point(d.x, d.y)) <= half:
+                                    seen_now.add(d.id)
+                                    read_again.append(d.found_task)
+                                continue
                             if seg.distance(Point(d.x, d.y)) <= half:
                                 seen_now.add(d.id)
-                                read_again.append(d.found_task)
-                            continue
-                        if seg.distance(Point(d.x, d.y)) <= half:
-                            seen_now.add(d.id)
-                            d.seen = True
-                            if self.misses and not self._detects(d):
-                                d.missed += 1
-                                missed.append(d.id)
-                                continue
-                            tx = d.x + self.rng.gauss(0, POS_ERR_M)
-                            ty = d.y + self.rng.gauss(0, POS_ERR_M)
-                            task = self.queue.add_found(tx, ty, d.area, note=f"Found by sweep {self.scan_count}", truth=d.truth)
-                            d.found_task = task.id
-                            d.found_error_m = math.dist((tx, ty), (d.x, d.y))
-                            found.append(d.id)
-                            read_again.append(task.id)
-                            self._log(f"Sweep: suspect found in area {d.area or '?'} ({task.id})")
-                    last = here
-                else:
-                    last = None
-                await asyncio.sleep(POLL_S)
+                                d.seen = True
+                                if self.misses and not self._detects(d):
+                                    d.missed += 1
+                                    missed.append(d.id)
+                                    continue
+                                tx = d.x + self.rng.gauss(0, POS_ERR_M)
+                                ty = d.y + self.rng.gauss(0, POS_ERR_M)
+                                task = self.queue.add_found(tx, ty, d.area, note=f"Found by sweep {self.scan_count}", truth=d.truth)
+                                d.found_task = task.id
+                                d.found_error_m = math.dist((tx, ty), (d.x, d.y))
+                                found.append(d.id)
+                                read_again.append(task.id)
+                                self._log(f"Sweep: suspect found in area {d.area or '?'} ({task.id})")
+                        last = here
+                    else:
+                        last = None
+                    await asyncio.sleep(POLL_S)
+                legs_flown += 1
+                if self.abort_requested:
+                    return
         finally:
             self.scanning = self.waiting = False
             never = [d.id for d in self.placed.values() if d.id not in seen_now and not self._found(d)]
             self.last_scan = {
                 "index": self.scan_count, "found": len(found), "missed": len(missed), "not_covered": len(never),
                 "aborted": self.abort_requested, "time": thermal["time"], "thermal": thermal["thermal"], "areas": self._areas,
+                "legs": len(legs), "legs_flown": legs_flown,
             }  # fmt: skip
             read = 0
             if thermal["thermal"] == "good" and not self.abort_requested:

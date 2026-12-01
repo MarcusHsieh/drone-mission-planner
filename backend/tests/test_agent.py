@@ -95,19 +95,21 @@ def test_plan_scan_and_repair_tools():
     out = agent.run_tool("plan_scan", {"areas": [1, 2]}, actions)
     assert out["areas"] == [1, 2] and out["route_m"] > 0 and isinstance(out["fits_one_battery"], bool)
     assert [p["area"] for p in out["per_area"]] == [1, 2]
-    assert state.route() is not None and {a["type"] for a in actions} == {"preview", "focus"}
-    # The whole field is too much for one battery by the placeholder model, and the tool says so;
-    # each area on its own fits.
+    assert state.route() is not None and {a["type"] for a in actions} == {"preview", "focus", "offer_fly"}
+    # The whole field is too much for one battery by the placeholder model: it flies as legs that
+    # each fit, with a charge stop between them, behind one Fly button.
     assert out["fits_one_battery"] is False and out["est_mah"] > out["usable_mah_per_battery"]
+    assert len(out["sweep_legs"]) == out["charge_stops"] + 1 >= 2
+    assert all(leg["mah"] <= out["usable_mah_per_battery"] for leg in out["sweep_legs"])
     assert all(p["mah"] <= out["usable_mah_per_battery"] for p in out["per_area"])
     # The agent sees what was found, never where the hidden divots are or how many were missed.
     brief = agent.run_tool("get_tasks", {}, [])
     assert brief["scan"] == {"scans_flown": 0, "scanning": False, "suspects_found": 0}
     assert "placed" not in str(brief)
-    # The agent never flies. It can only make the app show a Fly button, and only for a sweep that fits.
+    # plan_scan only offers a Fly button; the user (or a typed "go") starts the flight.
     actions = []
     out = agent.run_tool("plan_scan", {"areas": [2]}, actions)
-    assert out["fits_one_battery"] is True and {"type": "offer_fly", "what": "sweep"} in actions
+    assert out["fits_one_battery"] is True and "sweep_legs" not in out and {"type": "offer_fly", "what": "sweep"} in actions
     actions = []
     agent.run_tool("plan_confirm", {}, actions)  # nothing found yet: no confirm run to offer
     assert actions == []
