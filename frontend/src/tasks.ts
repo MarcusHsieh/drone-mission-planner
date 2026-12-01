@@ -156,6 +156,10 @@ function showTask(t: QueueTask) {
 
 let lastDock = "";
 function render(s: QueueState) {
+  // A sweep or confirm run that was running in the last snapshot and isn't now has ended:
+  // main.ts asks the agent to report it.
+  if (q && q.field.scanning && !s.field.scanning) window.dispatchEvent(new CustomEvent("flight-ended", { detail: "sweep_done" }));
+  if (q && q.running && !s.running && s.runs > 0) window.dispatchEvent(new CustomEvent("flight-ended", { detail: "confirm_done" }));
   q = s;
   window.dispatchEvent(new Event("queue-state"));
   // The dock charges on its own, without bumping the queue's version: redraw the panel for it.

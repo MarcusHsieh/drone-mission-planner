@@ -178,6 +178,8 @@ export interface QueueState {
   version: number;
   phase: "idle" | "flying" | "charging" | "done" | "aborted" | "failed";
   running: boolean;
+  /** Queue runs started so far. */
+  runs: number;
   message: string;
   counts: Record<TaskStatus, number>;
   tasks: QueueTask[];
@@ -218,7 +220,7 @@ export interface DivotField {
   scanning: boolean;
   waiting_for_charge: boolean;
   scans: number;
-  last_scan: { index: number; found: number; not_covered: number } | null;
+  last_scan: { index: number; found: number; not_covered: number; aborted: boolean } | null;
   found: number;
   not_found: number;
   mean_error_m: number | null;
@@ -251,6 +253,8 @@ export const api = {
     req<MissionState>("POST", "/api/selection", { op, cells, box }),
   preview: () => req<MissionState>("POST", "/api/preview", {}),
   chat: (message: string) => req<AgentReply>("POST", "/api/agent", { message }),
+  /** A sweep or confirm run ended: the agent reports it (once per flight; 409 if already reported). */
+  agentEvent: (kind: "sweep_done" | "confirm_done") => req<AgentReply>("POST", "/api/agent/event", { kind }),
   chatReset: () => req<{ ok: boolean }>("POST", "/api/agent/reset"),
   w3w: (i: number, j: number) =>
     req<{ words: string | null; error?: string; lat: number; lon: number; cached?: boolean }>("GET", `/api/w3w?i=${i}&j=${j}`),

@@ -14,6 +14,13 @@ panel with a tab. You can:
 - **close** a panel with its ×, and bring it back from **Panels** in the top bar,
 - **Reset layout** to put everything back.
 
+The default layout puts the map on the left. On a screen 1400 px wide or more,
+**Plan** (selected areas, groups and the sweep route) sits above **Tasks**
+(hidden targets and the confirm queue) in a column next to the **Agent**, so
+all three show at once. On a narrower screen Plan and Tasks are tabs below the
+agent. Flight instruments, **Messages** and **Flight** (Fly and Abort at the
+top) run along the bottom.
+
 ![The dashboard during an ArduPilot SITL flight: map, agent and flight panels on top, attitude, battery, GPS, health and messages along the bottom](../img/dashboard-sitl.png)
 
 The layout is saved in the browser's `localStorage`, so each browser keeps its

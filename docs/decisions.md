@@ -322,7 +322,9 @@ See [Task queue, legs and charge stops](concepts/task-queue.md#scan-then-repair)
 sweep that fits one battery or a confirm run, the chat shows a **Fly sweep**
 or **Fly confirm run** button under its reply (mj's ask, to plan and launch
 in one place). The person still presses it; it does exactly what Fly or Run
-queue does, and only the newest offer is live. See
+queue does, and only the newest offer is live. When a sweep or confirm run
+ends, the agent reports it on its own and offers the next step, so the loop
+is: ask, press Fly, read the summary, press Fly again. See
 [Agent](concepts/agent.md#our-choices-and-limits).
 
 ## D12. One survey flight, and passive charging on the dock

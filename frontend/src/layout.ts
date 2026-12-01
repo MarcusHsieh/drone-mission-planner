@@ -21,7 +21,7 @@ export interface PanelDef {
 export const PANELS: PanelDef[] = [
   { id: "map", title: "Map", hint: "Site, selection, route and the drone (2D, 3D, chase)" },
   { id: "agent", title: "Agent", hint: "Ask Claude to select and plan" },
-  { id: "selection", title: "Selection", hint: "Selected groups and the route preview" },
+  { id: "plan", title: "Plan", hint: "Selected areas and groups, the sweep route and its estimate" },
   { id: "tasks", title: "Tasks", hint: "Suspect queue: confirm legs, charge stops, status" },
   { id: "flight", title: "Flight", hint: "Fly, abort, mode, mission progress" },
   { id: "hud", title: "Attitude", hint: "Artificial horizon, heading, speed, altitude, climb" },
@@ -34,7 +34,7 @@ export const PANELS: PanelDef[] = [
 ];
 
 // Bump when PANELS or the default layout changes enough that old saved layouts should be dropped.
-const STORAGE_KEY = "dmp.dashboard.layout.v3";
+const STORAGE_KEY = "dmp.dashboard.layout.v4";
 
 const store = () => document.getElementById("panel-store")!;
 const bodyOf = (id: string) => document.querySelector<HTMLElement>(`[data-panel="${id}"]`);
@@ -111,14 +111,22 @@ export class Dashboard {
   private defaultLayout(): void {
     const add = (id: string, position?: Parameters<DockviewApi["addPanel"]>[0]["position"], size?: { initialWidth?: number; initialHeight?: number }) =>
       this.api.addPanel({ id, component: id, title: PANELS.find((d) => d.id === id)!.title, position, ...size });
-    // Map on the left; planning (agent, selection and tasks as tabs) on the
-    // right with the full height for the chat; flight instruments and the
-    // flight controls in a strip along the bottom, the way a ground station
-    // lays them out.
+    // Map on the left. On a wide screen the plan and the task queue stack in
+    // a column next to the agent, so the plan, the suspects and the chat are
+    // all visible at once; on a narrower one they share the space below the
+    // agent as tabs. Flight instruments and the flight controls run along the
+    // bottom, the way a ground station lays them out.
+    const wide = this.api.width >= 1400;
     add("map");
-    add("agent", { referencePanel: "map", direction: "right" }, { initialWidth: 410 });
-    add("selection", { referencePanel: "agent", direction: "within" });
-    add("tasks", { referencePanel: "agent", direction: "within" });
+    if (wide) {
+      add("plan", { referencePanel: "map", direction: "right" }, { initialWidth: 360 });
+      add("agent", { referencePanel: "plan", direction: "right" }, { initialWidth: 400 });
+      add("tasks", { referencePanel: "plan", direction: "below" });
+    } else {
+      add("agent", { referencePanel: "map", direction: "right" }, { initialWidth: 400 });
+      add("plan", { referencePanel: "agent", direction: "below" });
+      add("tasks", { referencePanel: "plan", direction: "within" });
+    }
     // The instrument strip spans the full width so each panel gets room.
     add("hud", { direction: "below" }, { initialHeight: 270 });
     add("battery", { referencePanel: "hud", direction: "right" });
@@ -131,12 +139,18 @@ export class Dashboard {
     // Show the first tab of each tabbed group.
     this.api.getPanel("gps")?.api.setActive();
     this.api.getPanel("health")?.api.setActive();
-    this.api.getPanel("agent")?.api.setActive();
+    this.api.getPanel("plan")?.api.setActive();
     this.api.getPanel("map")?.api.setActive();
     // Share the bottom strip: the message log and the flight controls get a
     // bit more room than the number panels. Set left to right; the last
     // panel (flight) takes what is left.
     const w = this.api.width;
+    if (wide) {
+      // initialWidth isn't kept when later splits resize the row: set the columns again.
+      this.api.getPanel("map")?.group.api.setSize({ width: this.api.width - 760 });
+      this.api.getPanel("plan")?.group.api.setSize({ width: 360 });
+      this.api.getPanel("plan")?.group.api.setSize({ height: 300 });
+    }
     if (w > 1100) {
       const shares: [string, number][] = [["hud", 0.17], ["battery", 0.15], ["gps", 0.15], ["health", 0.15], ["messages", 0.2]];
       for (const [id, f] of shares) this.api.getPanel(id)?.group.api.setSize({ width: Math.round(w * f) });

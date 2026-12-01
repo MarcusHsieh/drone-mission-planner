@@ -15,6 +15,8 @@ import anthropic
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from typing import Literal
+
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -128,10 +130,44 @@ def preview_clear() -> dict:
 
 @app.post("/api/agent")
 async def chat(req: ChatReq) -> dict:
+    return await _agent_turn(req.message)
+
+
+class FlightEventReq(BaseModel):
+    kind: Literal["sweep_done", "confirm_done"]
+
+
+_reported: set[str] = set()
+
+
+@app.post("/api/agent/event")
+async def flight_event(req: FlightEventReq) -> dict:
+    """A sweep or confirm run ended: the agent reports it and offers the next step.
+
+    The browser calls this when it sees a flight end. The facts come from the
+    planner's own state, and each flight is reported once, however many tabs
+    are open (later calls get 409).
+    """
+    if req.kind == "sweep_done":
+        ls = field.last_scan
+        if field.scanning or not ls:
+            raise HTTPException(409, "No finished sweep to report")
+        key, facts = f"sweep:{ls['index']}", ls
+    else:
+        if tasks.running or not tasks.runs:
+            raise HTTPException(409, "No finished confirm run to report")
+        key, facts = f"confirm:{tasks.runs}", {"phase": tasks.phase, "message": tasks.message}
+    if key in _reported:
+        raise HTTPException(409, "Already reported")
+    _reported.add(key)
+    return await _agent_turn(agent.flight_report(req.kind, facts))
+
+
+async def _agent_turn(text: str) -> dict:
     if not config.ANTHROPIC_API_KEY:
         raise HTTPException(503, "The agent needs ANTHROPIC_API_KEY in backend/.env. Restart the backend after adding it.")
     try:
-        out = await run_in_threadpool(agent.chat, req.message)
+        out = await run_in_threadpool(agent.chat, text)
     except anthropic.AuthenticationError:
         raise HTTPException(502, "Claude rejected the API key. Check ANTHROPIC_API_KEY in backend/.env.")
     except anthropic.NotFoundError:

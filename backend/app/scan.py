@@ -177,7 +177,7 @@ class DivotField:
         finally:
             self.scanning = self.waiting = False
             never = [d.id for d in self.placed.values() if d.id not in seen_now and not self._found(d)]
-            self.last_scan = {"index": self.scan_count, "found": len(found), "not_covered": len(never)}
+            self.last_scan = {"index": self.scan_count, "found": len(found), "not_covered": len(never), "aborted": self.abort_requested}
             self._log(
                 f"Sweep {self.scan_count} done: {len(found)} found, {len(never)} never under the camera",
                 vitals.NOTICE,

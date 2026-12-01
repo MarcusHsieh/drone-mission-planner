@@ -250,7 +250,7 @@ function renderGroups(s: MissionState) {
   }
   const r = s.route;
   $("#route").innerHTML = r
-    ? `<b>Route preview:</b> ${fmtInt(r.total_m)} m total (${fmtInt(r.survey_m)} m of passes, ${fmtInt(r.transit_m)} m to and from the dock), about ${fmtTime(r.est_time_s)} at ${s.assumptions.speed_ms} m/s. Passes ${s.assumptions.pass_spacing_m} m apart (${s.assumptions.altitude_m} m altitude, ${Math.round(s.assumptions.sidelap * 100)}% sidelap). Estimates; no battery or charge stops in M1.`
+    ? `<b>Route preview:</b> ${fmtInt(r.total_m)} m total (${fmtInt(r.survey_m)} m of passes, ${fmtInt(r.transit_m)} m to and from the dock), about ${fmtTime(r.est_time_s)} at ${s.assumptions.speed_ms} m/s. Passes ${s.assumptions.pass_spacing_m} m apart (${s.assumptions.altitude_m} m altitude, ${Math.round(s.assumptions.sidelap * 100)}% sidelap). Estimates; one flight, no charge stops.`
     : s.groups.length
       ? `Pass spacing ${s.assumptions.pass_spacing_m} m at ${s.assumptions.altitude_m} m altitude. Click Preview path to draw the passes.`
       : "";
@@ -267,7 +267,7 @@ function groupCard(g: Group): string {
       <div><span>Area</span>${fmtInt(g.area_m2)} m²</div>
       <div><span>Size</span>${g.size_m[0]} × ${g.size_m[1]} m</div>
       <div><span>From dock</span>≤ ${fmtInt(g.farthest_from_dock_m)} m</div>
-      ${p ? `<div><span>Passes</span>${p.passes} · ${fmtInt(p.length_m)} m</div><div><span>Survey time</span>${fmtTime(p.est_time_s)}</div>` : ""}
+      ${p ? `<div><span>Passes</span>${p.passes} · ${fmtInt(p.length_m)} m</div><div><span>Sweep time</span>${fmtTime(p.est_time_s)}</div>` : ""}
     </div>
   </div>`;
 }
@@ -428,6 +428,33 @@ function describeTool(t: AgentReply["tool_calls"][number]): string {
   return `<span class="tool ${t.ok ? "" : "bad"}" title="${esc(t.error ?? "")}">${esc(t.name)}${args ? " " + esc(args) : ""}</span>`;
 }
 
+function showReply(el: HTMLElement, r: AgentReply) {
+  for (const a of r.actions) if (a.type === "focus") focus(a.bounds);
+  renderState(r.state);
+  const cost = r.usage.input_tokens + r.usage.output_tokens;
+  el.innerHTML = `${esc(r.reply)}${r.tool_calls.length ? `<div class="tools">${r.tool_calls.map(describeTool).join("")}</div>` : ""}<div class="usage">${esc(r.model)} · ${r.usage.calls} call${r.usage.calls === 1 ? "" : "s"} · ${fmtInt(cost)} tokens</div>`;
+  const offers = r.actions.filter((x): x is Extract<typeof x, { type: "offer_fly" }> => x.type === "offer_fly");
+  if (offers.length) offerFly(el, offers[offers.length - 1].what);
+  const log = $("#chat-log");
+  log.scrollTop = log.scrollHeight;
+}
+
+// When a sweep or confirm run ends, the agent reports it and offers the next
+// step on its own. The backend reports each flight once (409 for other tabs).
+async function reportFlight(kind: "sweep_done" | "confirm_done") {
+  if (!site.agent.configured) return;
+  const pending = addChat("agent", `<span class="typing">${kind === "sweep_done" ? "Sweep finished. Summarizing…" : "Confirm run ended. Summarizing…"}</span>`);
+  try {
+    showReply(pending, await api.agentEvent(kind));
+  } catch (e) {
+    if ((e as Error).message.includes("409") || /already reported|no finished/i.test((e as Error).message)) pending.remove();
+    else {
+      pending.className = "msg error";
+      pending.textContent = (e as Error).message;
+    }
+  }
+}
+
 async function sendChat(text: string) {
   text = text.trim();
   if (!text) return;
@@ -438,13 +465,7 @@ async function sendChat(text: string) {
   send.disabled = true;
   const pending = addChat("agent", `<span class="typing">Thinking…</span>`);
   try {
-    const r = await api.chat(text);
-    for (const a of r.actions) if (a.type === "focus") focus(a.bounds);
-    renderState(r.state);
-    const cost = r.usage.input_tokens + r.usage.output_tokens;
-    pending.innerHTML = `${esc(r.reply)}${r.tool_calls.length ? `<div class="tools">${r.tool_calls.map(describeTool).join("")}</div>` : ""}<div class="usage">${esc(r.model)} · ${r.usage.calls} call${r.usage.calls === 1 ? "" : "s"} · ${fmtInt(cost)} tokens</div>`;
-    const offers = r.actions.filter((x): x is Extract<typeof x, { type: "offer_fly" }> => x.type === "offer_fly");
-    if (offers.length) offerFly(pending, offers[offers.length - 1].what);
+    showReply(pending, await api.chat(text));
   } catch (e) {
     pending.className = "msg error";
     pending.textContent = (e as Error).message;
@@ -456,6 +477,7 @@ async function sendChat(text: string) {
 
 function setupChat() {
   document.addEventListener("task-buttons", syncFlyOffer);
+  window.addEventListener("flight-ended", (e) => reportFlight((e as CustomEvent<"sweep_done" | "confirm_done">).detail));
   $("#chat-form").addEventListener("submit", (e) => {
     e.preventDefault();
     sendChat($<HTMLInputElement>("#chat-input").value);

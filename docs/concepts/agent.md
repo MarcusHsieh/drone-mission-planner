@@ -79,6 +79,13 @@ is the other way around. Splitting the work this way means:
   with the same checks. Only the newest offer stays live, so an old button
   can't fly a plan that has since changed; it also greys out whenever the
   panel button it stands for is disabled.
+- **It reports each flight when it ends.** When the browser sees a sweep or a
+  confirm run end, it calls `POST /api/agent/event`. The backend builds the
+  turn from its own state (sweep number, suspects found, aborted or not, or
+  the queue's result), marks it as an automatic update rather than the user,
+  and asks the agent to summarize and offer the next step, usually by calling
+  `plan_confirm` so a **Fly confirm run** button appears. Each flight is
+  reported once, however many tabs are open.
 - **The agent only knows what the drone would know.** `get_tasks` gives how
   many suspects sweeps found, never where the hidden targets are or how many
   a sweep missed. That is the simulation's ground truth, shown to the user on the

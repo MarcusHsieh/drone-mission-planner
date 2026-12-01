@@ -324,6 +324,28 @@ class Agent:
             return None
         return self.site.lonlat_bounds(cells_polygon(cells).buffer(15))
 
+    # -- flight results ------------------------------------------------------
+    def flight_report(self, kind: str, facts: dict) -> str:
+        """The turn the app sends when a sweep or confirm run ends, so the agent
+        reports it and offers the next step without the user asking."""
+        if kind == "sweep_done":
+            what = f"Sweep {facts['index']} {'was aborted' if facts.get('aborted') else 'just finished'}: {facts['found']} new suspect(s) found."
+            nxt = (
+                "Call get_tasks. If suspects are pending, call plan_confirm so the user gets a Fly confirm run button, "
+                "and say how many legs and charge stops it takes. If nothing is pending, say the swept area showed "
+                "nothing (never call it cleared) and offer to sweep another area."
+            )
+        else:
+            what = f"The confirm run just ended ({facts['phase']}): {facts['message']}"
+            nxt = (
+                "Call get_tasks. Report what was confirmed and what failed or is still pending. If anything is pending, "
+                "call plan_confirm so the user can fly the rest; otherwise offer to sweep another area."
+            )
+        return (
+            "[Automatic update from the app, not typed by the user] "
+            f"{what} {nxt} Reply in 1 to 3 short sentences. You cannot start a flight; the user presses Fly."
+        )
+
     # -- loop ----------------------------------------------------------------
     def chat(self, text: str) -> dict:
         with self.lock:

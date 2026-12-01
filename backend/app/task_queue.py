@@ -56,6 +56,7 @@ class TaskQueue:
         self.version = 0
         self._runner: asyncio.Task | None = None
         self._next_id = 1
+        self.runs = 0  # queue runs started, so the app can tell when a new one has finished
 
     @property
     def running(self) -> bool:
@@ -136,6 +137,7 @@ class TaskQueue:
             raise RuntimeError("The vehicle is not connected")
         self.abort_requested = False
         self.phase = "flying"
+        self.runs += 1
         self._runner = asyncio.create_task(self._run())
 
     def abort(self) -> None:
@@ -299,6 +301,7 @@ class TaskQueue:
             "counts": counts,
             "tasks": [t.to_json(self.site) for t in tasks],
             "legs": legs,
+            "runs": self.runs,
             "remaining": {
                 "legs": len(remaining),
                 # Every remaining leg needs a charge first, except the very first leg of the queue.
