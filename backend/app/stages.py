@@ -6,6 +6,7 @@
     3. Magnetometer   on the suspects (swap on the dock first)
     4. GPR            on the suspects (swap again)
     5. Map            every suspect with its probability, handed to the unit
+                      (hand_off: marks it done and builds the results report)
 
 This is what the Plan panel shows and what the agent offers next. Stages 2 to
 4 can be skipped (for a short demo). Each confirm stage also carries the "full
@@ -123,14 +124,85 @@ def stages(field, queue, state, site) -> list[dict]:
         })  # fmt: skip
 
     b = bands(tasks)
-    finished = have_suspects and all(st["status"] in ("done", "skipped") for st in out)
+    ready = have_suspects and all(st["status"] in ("done", "skipped") for st in out)
+    handed = handed_off(queue)
+    left = [st["title"] for st in out if st["status"] not in ("done", "skipped")]
     out.append({
         "id": "map",
         "title": "Hand off the probability map",
         "sensors": [],
-        "status": "done" if finished else "later",
+        "status": "done" if handed else "next" if ready else "later",
         "bands": b,
-        "detail": (f"{b['likely']} likely, {b['unclear']} unclear, {b['unlikely']} unlikely. "
+        "can_hand_off": have_suspects and not queue.running and not field.scanning,
+        "not_done": left,
+        "detail": (f"Handed off at {queue.handoff['time']}. " if handed else "") +
+                  (f"{b['likely']} likely, {b['unclear']} unclear, {b['unlikely']} unlikely. "
                    "Areas with nothing found are 'surveyed, nothing found', never 'cleared'."),
     })  # fmt: skip
     return out
+
+
+def _signature(queue) -> list:
+    """What the map shows: a hand-off goes stale when a suspect or a reading is added."""
+    return [len(queue.tasks), sum(len(t.readings) for t in queue.tasks.values())]
+
+
+def handed_off(queue) -> bool:
+    return bool(queue.handoff) and queue.handoff["sig"] == _signature(queue)
+
+
+def report(field, queue, state, site) -> dict:
+    """The probability map as a results report: every suspect with its probability,
+    what each sensor said, which stages ran, and which areas showed nothing."""
+    frame = site.frame
+    tasks = sorted(queue.tasks.values(), key=lambda t: -t.p_mine)
+    done_sweeps = [s for s in field.sweeps if not s["aborted"]]
+    swept = sorted({a for s in done_sweeps for a in s.get("areas") or []})
+    with_suspects = {t.area for t in tasks}
+    st = stages(field, queue, state, site)
+    rows = []
+    for t in tasks:
+        lon, lat = frame.to_lonlat(t.x, t.y)
+        band = "likely" if t.p_mine >= LIKELY else "unlikely" if t.p_mine <= UNLIKELY else "unclear"
+        rows.append({
+            "id": t.id, "area": t.area, "lon": round(lon, 7), "lat": round(lat, 7),
+            "p_mine": round(t.p_mine, 3), "band": band, "status": t.status, "note": t.note,
+            "readings": [{"sensor": r["sensor"], "positive": r["positive"]} for r in t.readings],
+        })  # fmt: skip
+    return {
+        "time": field.clock.snapshot()["time"],
+        "site": site.name,
+        "bands": bands(tasks),
+        "suspects": rows,
+        "sweeps": len(done_sweeps),
+        "areas_swept": swept,
+        "areas_nothing_found": [a for a in swept if a not in with_suspects],
+        "stages": [{"id": s["id"], "title": s["title"], "status": s["status"]} for s in st if s["id"] != "map"],
+        "simulated": True,
+        "caveat": "Simulated survey with placeholder sensor rates. Nothing found means 'surveyed, nothing found', never 'cleared'.",
+        "handoff": queue.handoff if handed_off(queue) else None,
+    }
+
+
+def hand_off(field, queue, state, site) -> dict:
+    """Mark the probability map as handed off (the map stage is done) and return the report."""
+    if not queue.tasks:
+        raise ValueError("Nothing to hand off yet: no suspects. Sweep an area first.")
+    if queue.running or field.scanning:
+        raise RuntimeError("A flight is running. Hand off after it lands.")
+    queue.handoff = {"time": field.clock.snapshot()["time"], "sig": _signature(queue)}
+    queue._changed()
+    return report(field, queue, state, site)
+
+
+def geojson(rep: dict) -> dict:
+    """The report's suspects as GeoJSON points, for a unit's map or C2 system."""
+    return {
+        "type": "FeatureCollection",
+        "properties": {k: rep[k] for k in ("site", "time", "bands", "areas_swept", "areas_nothing_found", "caveat")},
+        "features": [
+            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [r["lon"], r["lat"]]},
+             "properties": {k: v for k, v in r.items() if k not in ("lon", "lat")}}  # fmt: skip
+            for r in rep["suspects"]
+        ],
+    }

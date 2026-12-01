@@ -6,7 +6,8 @@ import { LocalFrame } from "./geo";
 import { Flight3D } from "./view3d";
 import { Dashboard } from "./layout";
 import { setupPanels, updatePanels } from "./panels";
-import { addTaskLayers, clickDivot, fmtFullPath, onDivots, queueRunning, refreshTaskButtons, sensorName, setupTasks, surveyWaiting } from "./tasks";
+import { setupResults } from "./results";
+import { addTaskLayers, clickDivot, fmtFullPath, onDivots, queueRunning, queueState, refreshTaskButtons, sensorName, setupTasks, surveyWaiting } from "./tasks";
 
 // Distinct, readable on satellite imagery.
 const PALETTE = ["#22d3ee", "#f472b6", "#facc15", "#a78bfa", "#fb923c", "#4ade80", "#60a5fa", "#f87171"];
@@ -396,7 +397,8 @@ function addChat(role: "user" | "agent" | "error", html: string) {
 // has changed since. (The agent can also start an offered plan itself when the
 // user types "go"; see start_flight in backend/app/agent.py.)
 type FlyOffer = Extract<AgentReply["actions"][number], { type: "offer_fly" }>;
-let flyOffer: { btn: HTMLButtonElement; what: FlyOffer["what"]; used: boolean } | null = null;
+/** The live Fly offer in the chat, and the plan stage it is for (so skipping that stage can retire it). */
+let flyOffer: { btn: HTMLButtonElement; what: FlyOffer["what"]; used: boolean; stage: string; msg: HTMLElement } | null = null;
 
 function offerFly(msg: HTMLElement, o: FlyOffer) {
   if (flyOffer) retireFlyOffer();
@@ -409,7 +411,10 @@ function offerFly(msg: HTMLElement, o: FlyOffer) {
   btn.title = o.what === "sweep"
     ? `Fly the previewed sweep now (same as Fly in the Flight panel)${legs > 1 ? `: ${legs} legs, landing to charge between them` : ""}`
     : `Swap to the ${lower} on the dock if needed, then visit each suspect, with charge stops`;
-  const offer = { btn, what: o.what, used: false };
+  // A sweep offered while the re-sweep is the next stage is the re-sweep offer.
+  const stageOf = (id: string) => queueState()?.stages.find((st) => st.id === id)?.status;
+  const stage = o.what === "confirm" ? (o.sensor ?? "") : stageOf("resweep") === "next" ? "resweep" : "sweep";
+  const offer = { btn, what: o.what, used: false, stage, msg };
   btn.addEventListener("click", async () => {
     if (o.what === "sweep") {
       const t = $<HTMLButtonElement>("#btn-fly");
@@ -448,6 +453,33 @@ function offerFly(msg: HTMLElement, o: FlyOffer) {
   syncFlyOffer();
 }
 
+/** Skipping the stage an offer is for makes its message stale: say so on it. A confirm run
+ * flown another way (the Plan panel) just greys its button. */
+function checkStaleOffer() {
+  const o = flyOffer;
+  if (!o || o.used) return;
+  const st = queueState()?.stages.find((x) => x.id === o.stage);
+  if (st?.status === "done" && o.what === "confirm") {
+    o.used = true;
+    o.btn.disabled = true;
+    o.btn.textContent = "Already done";
+    flyOffer = null;
+    return;
+  }
+  if (st?.status !== "skipped") return;
+  o.used = true;
+  o.btn.disabled = true;
+  o.btn.textContent = "Stage skipped";
+  o.msg.classList.add("stale");
+  const note = document.createElement("div");
+  note.className = "stale-note";
+  note.textContent = `You skipped "${st.title}" in the Plan panel, so this offer no longer applies.`;
+  o.msg.appendChild(note);
+  flyOffer = null;
+  const log = $("#chat-log");
+  log.scrollTop = log.scrollHeight;
+}
+
 function retireFlyOffer() {
   if (!flyOffer) return;
   flyOffer.btn.disabled = true;
@@ -470,9 +502,10 @@ function showReply(el: HTMLElement, r: AgentReply) {
   for (const a of r.actions) if (a.type === "focus") focus(a.bounds);
   renderState(r.state);
   const cost = r.usage.input_tokens + r.usage.output_tokens;
-  el.innerHTML = `${esc(r.reply)}${r.tool_calls.length ? `<div class="tools">${r.tool_calls.map(describeTool).join("")}</div>` : ""}<div class="usage">${esc(r.model)} · ${r.usage.calls} call${r.usage.calls === 1 ? "" : "s"} · ${fmtInt(cost)} tokens</div>`;
+  el.innerHTML = `<span class="reply-text">${esc(r.reply)}</span>${r.tool_calls.length ? `<div class="tools">${r.tool_calls.map(describeTool).join("")}</div>` : ""}<div class="usage">${esc(r.model)} · ${r.usage.calls} call${r.usage.calls === 1 ? "" : "s"} · ${fmtInt(cost)} tokens</div>`;
   const offers = r.actions.filter((x): x is Extract<typeof x, { type: "offer_fly" }> => x.type === "offer_fly");
   if (offers.length) offerFly(el, offers[offers.length - 1]);
+  if (r.actions.some((a) => a.type === "show_results")) window.dispatchEvent(new Event("open-results"));
   if (r.actions.some((a) => a.type === "flight_started") && flyOffer) {
     flyOffer.used = true;
     flyOffer.btn.disabled = true;
@@ -791,10 +824,11 @@ function updateLegend() {
     : st === "loading" ? "Loading Google photorealistic 3D… (OSM building boxes meanwhile)"
     : !site.google_3d_key ? "Satellite imagery with OSM building boxes (no Google key set for photorealistic 3D)"
     : "Satellite imagery with OSM building boxes";
-  $("#legend-3d").innerHTML = `<b>3D view</b> · altitudes to scale${real ? "" : ", ground flat at the dock"}<br>
-    <span class="key white"></span>flown track (from telemetry) · <span class="key cyan"></span>planned passes at ${alt} m<br>
-    ${world}${photorealNote && basemap === "satellite" ? ` <span class="err">${esc(photorealNote)}</span>` : ""}<br>
-    <span class="muted">Drone and dock drawn ${x > 1.5 ? `${Math.round(x)}× real size so they stay visible` : "at real size"}. Right-drag or Ctrl+drag to tilt and turn.</span>`;
+  // Keep the note to the keys; the rest is on hover. Only a loading or failed 3D world earns a second line.
+  const status = st === "loading" ? "Loading 3D…" : photorealNote && basemap === "satellite" ? photorealNote : "";
+  const el = $("#legend-3d");
+  el.innerHTML = `<span class="key white"></span>flown · <span class="key cyan"></span>planned (${alt} m)${status ? `<br><span class="${st === "loading" ? "muted" : "err"}">${esc(status)}</span>` : ""}`;
+  el.title = `${world}. Altitudes to scale${real ? "" : ", ground flat at the dock"}. Drone and dock drawn ${x > 1.5 ? `${Math.round(x)}x real size so they stay visible` : "at real size"}. Right-drag or Ctrl+drag to tilt and turn.`;
 }
 
 /** Chase camera: keep the drone centered, swing slowly to look along its heading. */
@@ -861,6 +895,8 @@ async function boot() {
   setupButtons();
   window.addEventListener("queue-state", () => updateButtons());
   setupTasks(focus, toast);
+  setupResults(focus);
+  window.addEventListener("queue-state", checkStaleOffer);
   setupViews();
   renderState(await api.state());
   connectTelemetry();

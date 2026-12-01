@@ -288,6 +288,12 @@ function drawStages(s: QueueState) {
         actions = `<button class="small" data-stage-fly="${st.id}" ${busy || !st.todo ? "disabled" : ""}>Fly on ${st.todo ?? 0} suspects</button>
           <button class="small ghost" disabled title="Covering ${esc(fp.where)} with a ${st.id === "gpr" ? "0.5" : "1"} m strip. Needs a low strip coverage path, which isn't built yet.">Full path: ${fmtFullPath(fp)}</button>`;
       }
+      if (st.id === "map" && st.status === "done") {
+        actions = `<button class="small ghost" data-results>Open results</button>`;
+      } else if (st.id === "map" && st.can_hand_off) {
+        const early = (st.not_done ?? []).length > 0;
+        actions = `<button class="small ${early ? "ghost" : ""}" data-handoff title="${early ? `Not done yet: ${esc((st.not_done ?? []).join("; "))}` : "Mark the map handed off and open the results"}">${early ? "Hand off now" : "Hand off"}</button>`;
+      }
       if (SKIPPABLE.has(st.id) && st.status !== "running" && st.status !== "done")
         actions += `<button class="small ghost" data-stage-skip="${st.id}" data-skip="${st.status === "skipped" ? "0" : "1"}">${st.status === "skipped" ? "Unskip" : "Skip"}</button>`;
       const bands = st.bands
@@ -305,6 +311,16 @@ function drawStages(s: QueueState) {
   $("#plan-stages").querySelectorAll<HTMLButtonElement>("[data-clock]").forEach((b) =>
     b.addEventListener("click", () => act(() => api.setClock({ hour: Number(b.dataset.clock) }))),
   );
+  $("#plan-stages").querySelector<HTMLButtonElement>("[data-results]")?.addEventListener("click", () => window.dispatchEvent(new Event("open-results")));
+  $("#plan-stages").querySelector<HTMLButtonElement>("[data-handoff]")?.addEventListener("click", async () => {
+    try {
+      const r = await api.handOff();
+      render(r.queue);
+      window.dispatchEvent(new CustomEvent("open-results", { detail: r.report }));
+    } catch (e) {
+      toastFn((e as Error).message);
+    }
+  });
   $("#plan-stages").querySelectorAll<HTMLButtonElement>("[data-stage-skip]").forEach((b) =>
     b.addEventListener("click", () => act(() => api.skipStage(b.dataset.stageSkip!, b.dataset.skip === "1"))),
   );
@@ -414,6 +430,7 @@ function updateButtons() {
   document.dispatchEvent(new Event("task-buttons"));  // the chat's Fly offer mirrors Run queue
 }
 
+export const queueState = () => q;
 export const queueRunning = () => !!q?.running || !!q?.field.scanning;
 /** A sweep is waiting on the dock for charge (abortable before takeoff). */
 export const surveyWaiting = () => !!q?.field.waiting_for_charge;

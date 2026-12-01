@@ -134,7 +134,9 @@ def test_thermal_resweep_skips_and_window_prompt(monkeypatch):
         s = c.post("/api/stages/skip", json={"stage": "magnetometer"}).json()
         assert stage(s, "magnetometer")["status"] == "skipped" and stage(s, "gpr")["status"] == "next"
         s = c.post("/api/stages/skip", json={"stage": "gpr"}).json()
-        assert stage(s, "map")["status"] == "done" and s["skipped"] == ["gpr", "magnetometer"]
+        assert stage(s, "map")["status"] == "next" and s["skipped"] == ["gpr", "magnetometer"]  # ready to hand off
+        s = c.post("/api/handoff").json()["queue"]
+        assert stage(s, "map")["status"] == "done"
         for sid in ("magnetometer", "gpr"):
             c.post("/api/stages/skip", json={"stage": sid, "skip": False})
         c.post("/api/clock", json={"hour": 12.5, "speedup": 60})

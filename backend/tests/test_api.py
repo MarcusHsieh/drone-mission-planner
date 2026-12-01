@@ -101,3 +101,27 @@ def test_flight_report_is_sent_once_per_flight(monkeypatch):
         assert c.post("/api/agent/event", json={"kind": "sweep_done"}).status_code == 409  # another tab
         assert c.post("/api/agent/event", json={"kind": "bogus"}).status_code == 422
     assert len(sent) == 1 and "Sweep 99 just finished: 3 new suspect(s)" in sent[0] and "plan_confirm" in sent[0]
+
+
+def test_hand_off_marks_the_map_done_until_the_map_changes():
+    from app import main
+    from app.sensors import SENSORS
+
+    with TestClient(app) as c:
+        c.post("/api/queue/clear")
+        assert c.post("/api/handoff").status_code == 400  # nothing to hand off
+        s = c.post("/api/queue/divots", json={"count": 3, "areas": [2], "seed": 1}).json()
+        m = next(st for st in s["stages"] if st["id"] == "map")
+        assert m["status"] == "later" and m["can_hand_off"] and m["not_done"]
+        r = c.post("/api/handoff").json()
+        assert len(r["report"]["suspects"]) == 3 and r["report"]["handoff"]
+        assert next(st for st in r["queue"]["stages"] if st["id"] == "map")["status"] == "done"
+        g = c.get("/api/report?format=geojson").json()
+        assert g["type"] == "FeatureCollection" and len(g["features"]) == 3
+        assert {"p_mine", "band", "readings"} <= set(g["features"][0]["properties"])
+        # A new reading changes the map: the hand-off is stale until it's done again.
+        t = next(iter(main.tasks.tasks.values()))
+        t.readings.append({"sensor": SENSORS["gpr"].id, "positive": True, "p_after": 0.7})
+        s = c.get("/api/queue").json()
+        assert next(st for st in s["stages"] if st["id"] == "map")["status"] != "done"
+        c.post("/api/queue/clear")

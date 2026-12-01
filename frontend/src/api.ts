@@ -75,6 +75,7 @@ export interface AgentReply {
     | { type: "offer_fly"; what: "sweep" | "confirm"; sensor?: string; swap_from?: string | null; suspects?: number; full_path?: FullPath }
     // The agent started a flight the user asked for in the chat.
     | { type: "flight_started"; what: "sweep" | "confirm"; sensor?: string | null }
+    | { type: "show_results" }
   )[];
   tool_calls: { name: string; input: Record<string, unknown>; ok: boolean; error?: string | null }[];
   usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; calls: number };
@@ -220,6 +221,9 @@ export interface Stage {
   detail: string;
   full_path?: FullPath;
   bands?: { likely: number; unclear: number; unlikely: number };
+  /** map: whether Hand off is possible now, and the stages not done yet. */
+  can_hand_off?: boolean;
+  not_done?: string[];
   /** resweep: the thermal window now and the next one. */
   window?: { open: boolean; ends: string; next: string | null };
 }
@@ -265,6 +269,8 @@ export interface QueueState {
   stages: Stage[];
   /** Plan stages the user skipped. */
   skipped: string[];
+  /** The last hand-off of the probability map. */
+  handoff: { time: string } | null;
   message: string;
   counts: Record<TaskStatus, number>;
   tasks: QueueTask[];
@@ -332,6 +338,33 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   return r.json() as Promise<T>;
 }
 
+export interface ResultRow {
+  id: string;
+  area: number | null;
+  lon: number;
+  lat: number;
+  p_mine: number;
+  band: "likely" | "unclear" | "unlikely";
+  status: string;
+  note: string;
+  readings: { sensor: string; positive: boolean }[];
+}
+
+/** The probability map as a results report (backend stages.report). */
+export interface SurveyReport {
+  time: string;
+  site: string;
+  bands: { likely: number; unclear: number; unlikely: number };
+  suspects: ResultRow[];
+  sweeps: number;
+  areas_swept: number[];
+  areas_nothing_found: number[];
+  stages: { id: string; title: string; status: string }[];
+  simulated: boolean;
+  caveat: string;
+  handoff: { time: string } | null;
+}
+
 export type FlightEvent = "sweep_done" | "confirm_done" | "thermal_window";
 
 export const api = {
@@ -352,6 +385,8 @@ export const api = {
   messages: () => req<{ messages: LogMessage[] }>("GET", "/api/messages"),
   queue: () => req<QueueState>("GET", "/api/queue"),
   setClock: (body: { hour?: number; speedup?: number }) => req<QueueState>("POST", "/api/clock", body),
+  report: () => req<SurveyReport>("GET", "/api/report"),
+  handOff: () => req<{ report: SurveyReport; queue: QueueState }>("POST", "/api/handoff"),
   skipStage: (stage: string, skip: boolean) => req<QueueState>("POST", "/api/stages/skip", { stage, skip }),
   divots: (count: number, areas: number[] | null, seed: number | null) =>
     req<QueueState>("POST", "/api/queue/divots", { count, areas, seed }),

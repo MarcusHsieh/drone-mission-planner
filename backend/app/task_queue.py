@@ -61,6 +61,7 @@ class TaskQueue:
         self.runs = 0  # queue runs started, so the app can tell when a new one has finished
         self.rack = SensorRack(log=self._log)
         self.skipped: set[str] = set()  # plan stages the user chose to skip (stages.SKIPPABLE)
+        self.handoff: dict | None = None  # the last hand-off of the probability map (stages.hand_off)
         self.sensor = CONFIRM_ORDER[0]  # the confirm sensor of the current or last run
         # Simulation only: what each task really is (from the placed object a sweep
         # found, or drawn when tasks are generated). Used to draw mock readings;
@@ -116,6 +117,7 @@ class TaskQueue:
             raise RuntimeError("The queue is running. Abort it first.")
         self.tasks, self.flown, self.plan, self._next_id = {}, [], None, 1
         self.truth = {}
+        self.handoff = None
         self.phase = "idle"
         self.message = "No tasks. Sweep an area or generate suspects to fill the queue."
         self._changed()
@@ -382,6 +384,7 @@ class TaskQueue:
             "runs": self.runs,
             "sensor": self.sensor,
             "skipped": sorted(self.skipped),
+            "handoff": self.handoff,
             "rack": self.rack.snapshot(),
             "remaining": {
                 "legs": len(remaining),
