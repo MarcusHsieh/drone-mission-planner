@@ -101,6 +101,12 @@ is the other way around. Splitting the work this way means:
   agent offers a second sweep with `preview_path`. It prompts once per window.
   A flight report made while the window is open mentions the re-sweep
   instead, so the agent isn't prompted twice.
+- **Skips in the Plan panel reach the agent.** Its Fly offer for that stage
+  lapses (typing "go" can't fly it), the chat marks that offer as no longer
+  relevant, and the next turn starts with "[Since your last reply: ...]" so
+  the model doesn't offer the stage again.
+- **`hand_off_map`** hands off the probability map when you ask, and opens
+  the results view (not on an automatic update).
 - **`skip_stage`** skips the re-sweep, the magnetometer or GPR (or brings one
   back) when you ask, for example for a short demo.
 - **The agent only knows what the drone would know.** `get_tasks` gives how

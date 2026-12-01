@@ -138,6 +138,16 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "hand_off_map",
+        "description": (
+            "Hand off the probability map when the user asks (for example 'hand off the map', 'we're done, show the results'). "
+            "Marks the plan's last stage done and opens the results view in the app: every suspect with its probability and "
+            "readings, the areas surveyed with nothing found, and a GeoJSON download. Stages not done (or skipped) are listed; "
+            "say so. Not on an automatic update."
+        ),
+        "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
         "name": "preview_path",
         "description": "Plan coverage passes over groups (split around concave corners and gaps, best sweep angle) and return length and estimated flight time. Omit group_ids to preview every group.",
         "input_schema": {
@@ -176,6 +186,7 @@ The survey plan (the Plan panel), for surface-laid mine survey; the drone only d
 3. Magnetometer on the suspects (swap on the dock first): fast, but it only sees ferrous metal, misses plastic mines and lights up on scrap.
 4. GPR on the suspects (swap again): sees plastic and metal, slower, false alarms from rocks and roots.
 5. Hand off the probability map. Each reading raises or lowers a suspect's probability. Never call an area "cleared": say "surveyed, nothing found".
+When the user asks to hand off the map (or to see the results), call hand_off_map; it works at any point once there are suspects, and lists stages not done. Messages starting "[Since your last reply: ...]" tell you what the user did in the app (for example skipping a stage): don't offer a skipped stage again unless asked.
 Stages 2 to 4 can be skipped (skip_stage) when the user asks, for example for a short demo; plan_confirm then picks the next stage that isn't skipped. get_tasks shows the clock, the thermal quality now and the skipped stages.
 The drone carries one swappable sensor at a time; swaps happen on the dock and take about a minute and a half. When offering a confirm stage, give the choice: suspects only (recommended, quote legs and time) or the full path (quote full_path length, time and batteries; say it isn't flyable yet: it needs a low strip coverage path that isn't built). Every sensor in this build is simulated, the cameras included; say so if asked.
 - The user places hidden targets on the map (simulated surface-laid objects). Their positions are hidden from you and from the planner until a sweep finds them.
@@ -198,6 +209,7 @@ class Agent:
         self.flights = None
         self._offers: set[tuple[str, str | None]] = set()  # plans offered with a Fly button in this conversation
         self._user_turn = True  # False while answering an automatic update
+        self._notes: list[str] = []  # things the user did in the app since the last turn (skips), told on the next turn
         self._system = system_prompt(site)
         self._client: anthropic.Anthropic | None = None
 
@@ -211,6 +223,18 @@ class Agent:
         with self.lock:
             self.messages = []
             self._offers = set()
+            self._notes = []
+
+    def stage_skipped(self, stage: str, skip: bool) -> None:
+        """The user skipped (or brought back) a stage in the Plan panel: an offer for
+        it lapses, and the next turn tells the model so it doesn't offer it again."""
+        self._drop_offer(stage)
+        names = {"resweep": "the thermal re-sweep", "magnetometer": "the magnetometer stage", "gpr": "the GPR stage"}
+        self._notes.append(f"The user {'skipped' if skip else 'brought back'} {names.get(stage, stage)} in the Plan panel.")
+
+    def _drop_offer(self, stage: str) -> None:
+        # A re-sweep is offered as a sweep (preview_path), so skipping it drops the sweep offer too.
+        self._offers.discard(("sweep", None) if stage == "resweep" else ("confirm", stage))
 
     def _offer(self, actions: list[dict], what: str, **extra) -> None:
         actions.append({"type": "offer_fly", "what": what, **extra})
@@ -265,6 +289,8 @@ class Agent:
             return out
         if name == "skip_stage":
             return self._skip_stage(args)
+        if name == "hand_off_map":
+            return self._hand_off(actions)
         if name == "preview_path":
             ids = args.get("group_ids") or None
             done = self.state.preview(ids)
@@ -351,6 +377,25 @@ class Agent:
             self._offer(actions, "confirm", sensor=sensor, swap_from=stage["swap_from"], suspects=stage["todo"], full_path=stage["full_path"])
         return brief
 
+    def _hand_off(self, actions: list[dict]) -> dict:
+        from .stages import hand_off
+
+        if not self._user_turn:
+            return {"error": "Not on an automatic update. Say the map is ready and let the user hand it off."}
+        if self.tasks is None or self.field is None:
+            return {"error": "The task queue isn't available."}
+        try:
+            rep = hand_off(self.field, self.tasks, self.state, self.site)
+        except (ValueError, RuntimeError) as e:
+            return {"error": str(e)}
+        actions.append({"type": "show_results"})
+        return {
+            "handed_off_at": rep["time"], "bands": rep["bands"], "suspects": len(rep["suspects"]),
+            "areas_nothing_found": rep["areas_nothing_found"],
+            "stages_not_done": [f"{s['title']} ({s['status']})" for s in rep["stages"] if s["status"] != "done"],
+            "note": "The results view is open in the app, with a GeoJSON download.",
+        }  # fmt: skip
+
     def _skip_stage(self, args: dict) -> dict:
         from .stages import SKIPPABLE, stages
 
@@ -360,7 +405,8 @@ class Agent:
         if skip and self.tasks.running and self.tasks.sensor == stage:
             return {"error": "That stage is flying. The user can abort it first."}
         (self.tasks.skipped.add if skip else self.tasks.skipped.discard)(stage)
-        self._offers.discard(("confirm", stage))
+        if skip:
+            self._drop_offer(stage)
         return {"stages": [{"id": s["id"], "status": s["status"]} for s in stages(self.field, self.tasks, self.state, self.site)]}
 
     def _start_flight(self, args: dict) -> dict:
@@ -485,7 +531,7 @@ class Agent:
             nxt = (
                 "Call get_tasks and report how the readings moved the probabilities (likely / unclear / unlikely). If a sensor "
                 "in the plan still has suspects to read, call plan_confirm for it and offer it the same way (with the swap). "
-                "If every sensor is done, say the probability map is ready to hand off."
+                "If every sensor is done (or skipped), say the probability map is ready: the user can press Hand off in the Plan panel or ask you to hand it off."
             )
         if facts.get("resweep"):
             nxt += (
@@ -505,6 +551,9 @@ class Agent:
         with self.lock:
             self._user_turn = from_user
             start_len = len(self.messages)
+            if self._notes:
+                text = f"[Since your last reply: {' '.join(self._notes)}]\n{text}"
+                self._notes = []
             self.messages.append({"role": "user", "content": text})
             actions: list[dict] = []
             trace: list[dict] = []

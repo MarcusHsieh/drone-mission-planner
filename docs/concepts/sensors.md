@@ -20,7 +20,13 @@ is mounted, the simulated time of day, and the plan as five stages:
    magnetometer on the dock, then visits each suspect in legs with charge
    stops (the [task queue](task-queue.md)).
 4. **GPR on the suspects.** The drone swaps again and does a second visit.
-5. **Hand off the probability map.** Each suspect shows its probability:
+5. **Hand off the probability map.** Press **Hand off** in the Plan panel
+   (or ask the agent, `hand_off_map`). It opens the results view: every
+   suspect with its probability, readings and position, the areas surveyed
+   with nothing found, the stages not done, and a GeoJSON download
+   (`GET /api/report?format=geojson`). It works before every stage is done
+   ("Hand off now") and lists what wasn't. A new suspect or reading after
+   the hand-off makes it stale until it's handed off again. Each suspect shows its probability:
    likely (70% or more, red), unclear (amber), unlikely (30% or less, grey).
    An area with nothing found is "surveyed, nothing found", never "cleared".
 
@@ -55,6 +61,7 @@ the Plan panel, or type "go" (see [Agent](agent.md)).
 | `backend/app/task_queue.py` | `start(sensor)` and `set_sensor`: a confirm run with one sensor, one reading per suspect per sensor |
 | `backend/app/scan.py` | Placed objects carry their ground truth (`mine_metal`, `mine_plastic`, `clutter_metal`, `clutter_other`). Scatter adds 0.4 pieces of clutter per mine |
 | `frontend/src/tasks.ts` | The Plan panel's tool rack and stages, and marker colors by probability |
+| `frontend/src/results.ts` | The results view opened by Hand off: the table, the not-done stages and the GeoJSON download |
 
 ## Background
 

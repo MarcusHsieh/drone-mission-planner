@@ -165,3 +165,41 @@ def test_start_flight_only_for_an_offered_plan_on_the_users_turn():
     assert started == ["sweep"]
     assert "error" in agent.run_tool("start_flight", {"what": "sweep"}, [])  # an offer flies once
     loop.call_soon_threadsafe(loop.stop)
+
+
+def test_skipped_stage_drops_its_offer_and_is_told_next_turn():
+    """Skipping in the Plan panel: the re-sweep's Fly offer lapses (so "go" can't fly it)
+    and the next turn tells the model, so it stops offering the stage."""
+    site = Site()
+    agent = Agent(site, MissionState(site))
+    agent._offers = {("sweep", None), ("confirm", "gpr")}
+    agent.stage_skipped("resweep", True)
+    assert agent._offers == {("confirm", "gpr")}
+    fake = FakeMessages([([NS(type="text", text="Noted.")], "end_turn")])
+    agent._client = NS(messages=fake)
+    agent.chat("what's next?")
+    first = agent.messages[0]["content"]
+    assert first.startswith("[Since your last reply: The user skipped the thermal re-sweep") and first.endswith("what's next?")
+    assert agent._notes == []
+
+
+def test_hand_off_map_tool():
+    from app.scan import DivotField
+    from app.sim import DroneSim
+    from app.task_queue import TaskQueue
+
+    site = Site()
+    state = MissionState(site)
+    sim = DroneSim(site.frame)
+    q = TaskQueue(site, sim)
+    field = DivotField(site, q, sim)
+    agent = Agent(site, state, q, field)
+    assert "error" in agent.run_tool("hand_off_map", {}, [])  # no suspects yet
+    q.add_found(50.0, 50.0, 2)
+    agent._user_turn = False
+    assert "error" in agent.run_tool("hand_off_map", {}, [])  # not on an automatic update
+    agent._user_turn = True
+    actions: list[dict] = []
+    out = agent.run_tool("hand_off_map", {}, actions)
+    assert out["suspects"] == 1 and {"type": "show_results"} in actions
+    assert any("Magnetometer" in s for s in out["stages_not_done"])

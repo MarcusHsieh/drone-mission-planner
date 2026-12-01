@@ -30,7 +30,7 @@ from .sitl_drone import SitlDrone
 from .state import MissionState
 from .scan import DivotField
 from .sweep_split import split_sweep
-from .stages import SKIPPABLE, resweep_done, stages
+from .stages import SKIPPABLE, geojson, hand_off, report, resweep_done, stages
 from .task_queue import TaskQueue
 from .w3w import W3WCache
 
@@ -265,7 +265,27 @@ def skip_stage(req: SkipReq) -> dict:
     if tasks.running and tasks.sensor == req.stage:
         raise HTTPException(409, "That stage is flying. Abort it first.")
     (tasks.skipped.add if req.skip else tasks.skipped.discard)(req.stage)
+    agent.stage_skipped(req.stage, req.skip)  # its offer for that stage lapses, and it hears about it next turn
     return queue_snapshot()
+
+
+@app.get("/api/report")
+def get_report(format: Literal["json", "geojson"] = "json") -> dict:
+    """The probability map as a results report (or GeoJSON points for a unit's map)."""
+    rep = report(field, tasks, state, site)
+    return geojson(rep) if format == "geojson" else rep
+
+
+@app.post("/api/handoff")
+def handoff() -> dict:
+    """Hand off the probability map: the plan's last stage is done, and the report comes back."""
+    try:
+        rep = hand_off(field, tasks, state, site)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return {"report": rep, "queue": queue_snapshot()}
 
 
 @app.post("/api/agent/reset")
