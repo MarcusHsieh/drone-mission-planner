@@ -98,12 +98,14 @@ that is how the unit in our reference video describes the job.
 
 ## Where the project is today
 
-- **Working in simulation:** area coverage planning, the AI assistant, a
-  simulated detection pass, a queue of revisits split into one-battery
-  flights with charge stops, all on ArduPilot SITL (the real autopilot
-  software flying a simulated drone). This was built for an earlier golf
-  course use case, so the code still says "divots" where it will say
-  "suspects".
+- **Working in simulation, at our test field** (two sports pitches at UC
+  Riverside, about 17,000 m², dock on the south edge): area coverage
+  planning, the AI assistant, a simulated sweep that finds hidden targets, a
+  queue of confirm revisits split into one-battery flights with charge
+  stops, all on ArduPilot SITL (the real autopilot software flying a
+  simulated drone). By our placeholder battery model, the whole field
+  doesn't fit on one battery, but each pitch does: the case automatic area
+  splitting is for.
 - **Being built:** the physical drone (a 10-inch quadcopter that can carry
   about 1.8 kg), its radio link and the charging dock.
 - **Next:** splitting a drawn area into one-battery pieces, the probability

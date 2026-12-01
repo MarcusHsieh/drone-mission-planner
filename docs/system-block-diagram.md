@@ -15,9 +15,10 @@ revisits each suspect, and the planner fuses the readings into a
 per-suspect probability. Labeling and mapping only. See
 [D13](decisions.md#d13-pivot-to-an-autonomous-survey-platform-with-mine-survey-as-the-demo).
 
-Status as of 2026-12-01: the planner software flies coverage routes and a
-task queue with charge stops on the built-in sim and on ArduPilot SITL, built
-for the earlier golf divot use case. The detector, fusion, area partitioning
+Status as of 2026-12-01: the planner software flies coverage routes, a
+simulated sweep and a queue of confirm revisits with charge stops on the
+built-in sim and on ArduPilot SITL, at the test field at UC Riverside (see
+[site data](concepts/site-data.md)). The detector, fusion, area partitioning
 and module swap blocks below are **proposed** and drawn dotted. The airframe
 is the chosen build and is not flown yet. Anything marked **TBD** or
 **unproven** is still open (see [Open items](#open-items)).
@@ -319,7 +320,7 @@ flowchart LR
     PLAN["planner.py<br/>grid, groups, coverage paths"]
     AREA["area partitioning<br/>(proposed): drawn area to<br/>one-battery sub-areas"]
     AGENT["agent.py<br/>Claude tool-use loop"]
-    TASKS["tasks.py, scan.py<br/>suspects (today: divots)"]
+    TASKS["tasks.py, scan.py<br/>suspects, simulated sweep"]
     FUSE["fusion (proposed)<br/>per-suspect log-odds,<br/>sensor likelihood tables"]
     MODM["module manager (proposed)<br/>which module is latched,<br/>which bay holds which"]
     LEGS["energy.py, charge_plan.py,<br/>task_queue.py, charger.py"]
@@ -337,7 +338,7 @@ flowchart LR
   STATE -.-> AREA -.-> PLAN
   API --> AGENT
   AGENT -- "tool calls" --> STATE
-  AGENT -- "plan_scan / plan_repair<br/>(to become plan_sweep / plan_confirm)" --> TASKS
+  AGENT -- "plan_scan / plan_confirm" --> TASKS
   API --> TASKS --> LEGS --> VL
   TASKS -.-> FUSE
   LEGS -.-> MODM

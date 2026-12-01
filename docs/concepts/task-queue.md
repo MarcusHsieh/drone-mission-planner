@@ -3,10 +3,10 @@
 ## In this project
 
 The **Tasks** panel turns the drone from "fly this survey route" into "work
-through this list of jobs". In simulation the jobs are fake golf **divots**:
-spots inside the fairways that the drone flies to, descends over, holds at
-(standing in for the repair or inspection a real payload would do) and climbs
-away from. Each task has a status: **pending**, **active** (the drone is on
+through this list of jobs". The jobs are **suspects**: spots the drone
+flies to, descends over, holds at (standing in for the confirm reading a
+sensor module will take) and climbs away from. In the code a suspect task
+is still called a divot, from the earlier golf course use case. Each task has a status: **pending**, **active** (the drone is on
 its way or working on it), **done**, or **failed**.
 
 When the queue needs more energy than one battery holds, the planner splits it
@@ -50,26 +50,26 @@ flowchart LR
   V -- cut short --> R[leftovers back to pending, plan again] --> L
 ```
 
-### Scan, then repair
+### Sweep, then confirm
 
 The tasks can also come from a scan instead of being generated:
 
-1. **Place divots**: in the Tasks panel, **Place on map** turns map clicks
-   into hidden divots (click one again to remove it), or **Scatter 10 on hole 1** drops
-   random ones on hole 1's fairway (hole 1 is the test hole: the dock is at
-   its tee, and its scan fits on one battery). They are the simulation's ground truth: white
+1. **Place hidden targets**: in the Tasks panel, **Place on map** turns map
+   clicks into hidden targets, simulated surface-laid objects (click one
+   again to remove it), or **Scatter 10 in area 1** drops random ones in the
+   west field (its sweep fits on one battery). They are the simulation's ground truth: white
    rings on the map, invisible to the planner and the agent.
 2. **Survey**: select an area and preview its path (or ask the agent: "plan
-   a divot scan of hole 1", which calls `plan_scan`), then **Fly survey**.
+   a sweep of the west field", which calls `plan_scan`), then **Fly survey**.
    There is one survey flight: the camera is always on (mj, 2026-11-24; there
-   used to be a separate camera-off Fly). The drone flies the coverage path. Every hidden divot that passes
+   used to be a separate camera-off Fly). The drone flies the coverage path. Every hidden target that passes
    under the camera footprint at survey altitude is found and becomes a
    pending task at the detected position. Rings turn green when found; a ring
    still white after a scan was never under the camera.
-3. **Repair run**: "plan the repair run" (`plan_repair`) shows the legs and
+3. **Confirm run**: "plan the confirm run" (`plan_confirm`) shows the legs and
    charge stops; **Run queue** flies them as above.
 
-![After a scan of hole 1 on ArduPilot SITL: the main fairway and the collar around the green are both scanned, and all 10 placed divots are found (yellow task dots)](../img/scan-sitl.png)
+![On the earlier golf course test site, after a scan of hole 1 on ArduPilot SITL: the main fairway and the collar around the green are both scanned, and all 10 placed divots are found (yellow task dots)](../img/scan-sitl.png)
 
 The agent plans every step and a person starts every flight
 ([decision D11](../decisions.md#d11-divot-scans-detection-by-geometry-and-a-person-starts-every-flight)).
@@ -77,16 +77,16 @@ The agent plans every step and a person starts every flight
 | What | Where |
 | --- | --- |
 | Placed divots, the simulated camera | [`backend/app/scan.py`](../../backend/app/scan.py) (`DivotField`, `footprint_m`) |
-| Agent tools | `plan_scan`, `get_tasks`, `plan_repair` in [`backend/app/agent.py`](../../backend/app/agent.py) |
+| Agent tools | `plan_scan`, `get_tasks`, `plan_confirm` in [`backend/app/agent.py`](../../backend/app/agent.py) |
 | API | `POST /api/field/divots` (add, remove, clear, scatter), `POST /api/fly` (the survey); `GET /api/queue` carries `field` and the dock's `charge` |
 | Passive dock charging | [`backend/app/charger.py`](../../backend/app/charger.py) (`DockCharger`, `need_pct`), tests in `test_charger.py` |
-| Headless | `uv run python -m tools.fly_queue --divots 6 --scan-holes 1` |
+| Headless | `uv run python -m tools.fly_queue --divots 6 --scan-areas 1` |
 | Tests | [`backend/tests/test_scan.py`](../../backend/tests/test_scan.py), `test_plan_scan_and_repair_tools` in `test_agent.py`, `test_scan_then_repair_on_sitl` in `test_sitl_queue.py` |
 
 ### Running it
 
-In the app: open **Tasks**, set how many divots (and optionally which holes),
-click **Generate**, then **Run queue**. **Abort** sends the drone home; the
+In the app: open **Tasks**, set how many suspects (and optionally which
+areas), click **Generate tasks**, then **Run queue**. **Abort** sends the drone home; the
 queue stops after it lands and unfinished tasks stay pending. Works with
 either flight backend.
 
@@ -158,7 +158,7 @@ adds more. Faster charging is possible but wears the pack.
   exact dynamic program (fewest legs first, then least energy), and re-run the
   tour planner inside each leg, keeping whichever order is cheaper. A full
   vehicle routing solver (for example OR-Tools) could balance legs better; at
-  tens of tasks on one course the difference is small, and this has no
+  tens of tasks on one site the difference is small, and this has no
   dependencies. See [decision D10](../decisions.md#d10-route-first-split-second-for-charge-stops-with-a-conservative-energy-model).
 - **Plans can be lopsided.** Fewest legs first, then least energy, can leave
   one short leg and several full ones. That costs nothing extra in energy, but
@@ -205,9 +205,9 @@ adds more. Faster charging is possible but wears the pack.
   Landing on a real charging pad needs precision landing (ArduPilot's `PLND_`
   parameters with an IR beacon or a camera target) and a dock that reports
   when it is charging.
-- **The divots are fake.** They are random points inside OSM fairways, at
-  least 6 m apart, with the same time on station. Real tasks would come from
-  imagery (a survey flight that finds divots) or from the grounds crew.
+- **Generated suspects are fake.** They are random points inside the survey
+  areas, at least 6 m apart, with the same time on station. Real ones come
+  from a sweep with the RGB detector.
 - **The vehicle link is the boundary to real hardware.** `SitlDrone` speaks
   plain MAVLink mission protocol to whatever is at `SITL_CONNECTION`. A real
   Pixhawk 6C Mini is the same code with a serial or telemetry-radio
@@ -221,16 +221,14 @@ adds more. Faster charging is possible but wears the pack.
   lighting or grass model, and nothing says a 10 cm divot is actually visible
   from 15 m with the camera you pick. A real detector will miss some, so real
   numbers will be worse than the sim's.
-- **A scan covers the selected cells.** A fairway scan (`plan_scan`) covers
-  every piece of the fairway, including the collars around the greens (see
-  [Course data](course-data.md)). A divot placed by hand outside the
+- **A sweep covers the selected cells.** An area sweep (`plan_scan`) covers
+  all of the area (see [Site data](site-data.md)). A target placed by hand outside the
   selection, or on a selection you drew yourself, can still be "never under
   the camera".
 - **Scans have no charge stops.** A scan is one flight. `plan_scan` warns when
-  it won't fit on one battery, but holes 4 and 6 alone are over the usable
-  energy by the placeholder model (about 4000 and 4400 mAh against 3500), so
-  they can't be scanned safely yet, and hole 5 (about 3450) has almost no
-  margin.
+  it won't fit on one battery. On the test field, area 1 (about 3000 mAh)
+  and area 2 (about 1750 mAh) each fit the usable 3500 mAh by the
+  placeholder model, but both together (about 4450 mAh) don't.
   Splitting a coverage route into battery-sized legs is the next step.
-- **Repairs go to the detected position**, which is off from the real divot
+- **Confirm revisits go to the detected position**, which is off from the real target
   by the position error. The scan line shows the average error.

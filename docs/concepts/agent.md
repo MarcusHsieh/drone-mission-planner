@@ -3,8 +3,8 @@
 ## In this project
 
 The chat panel is backed by Claude, which uses **tool calls** to drive the
-same planner that the UI buttons use. "Survey the fairway on hole 4" becomes a
-short series of tool calls: select the feature, pan the map, preview the
+same planner that the UI buttons use. "Survey the west field" becomes a
+short series of tool calls: select the area, pan the map, preview the
 path. Then Claude replies with numbers that came back from the tools.
 
 The main rule: **the agent never makes up geometry.** It doesn't compute
@@ -25,10 +25,10 @@ sequenceDiagram
   participant B as Backend (Agent)
   participant C as Claude
   participant P as Planner / MissionState
-  U->>B: "Survey the fairway on hole 4"
+  U->>B: "Survey the west field"
   B->>C: messages + tools + system prompt
-  C-->>B: tool_use select_area(hole=4, feature=fairway)
-  B->>P: feature_cells + edit("add")
+  C-->>B: tool_use select_area(areas=[1])
+  B->>P: area_cells + edit("add")
   P-->>B: groups, stats
   B->>C: tool_result
   C-->>B: tool_use focus_map, preview_path
@@ -57,39 +57,40 @@ is the other way around. Splitting the work this way means:
 
 - the parts that need to be correct (cell sets, paths, numbers) are ordinary
   tested Python, and give the same answer for the same input;
-- the model only turns requests like "add hole 5's fairway" or "start over
-  with the greens on 1 to 3" into tool calls;
+- the model only turns requests like "add the east field" or "start over
+  with just area 2" into tool calls;
 - a wrong tool call is easy to see (the wrong cells light up) and easy to
   undo by hand.
 
 ## Our choices and limits
 
-- **The tools** (`TOOLS`): `list_holes`, `select_area` (fairway, green, tees,
-  or corridor for one hole, add or remove), `clear_selection`, `get_groups`,
-  `focus_map`, `preview_path`, and for divots `plan_scan`, `get_tasks` and
-  `plan_repair` (see [Task queue](task-queue.md#scan-then-repair)). There is
+- **The tools** (`TOOLS`): `list_areas`, `select_area` (survey areas by
+  number, add or remove), `clear_selection`, `get_groups`, `focus_map`,
+  `preview_path`, and for sweeps and suspects `plan_scan`, `get_tasks` and
+  `plan_confirm` (see [Task queue](task-queue.md#scan-then-repair)). There is
   no tool to fly, scan, run the queue or abort. Starting a flight is always a
   human pressing **Fly survey** or **Run queue** (decided again on
   2026-11-23 when the scan tools were added, see D11).
 - **The agent only knows what the drone would know.** `get_tasks` gives how
-  many divots scans found, never where the hidden divots are or how many a
-  scan missed. That is the simulation's ground truth, shown to the user on the
+  many suspects sweeps found, never where the hidden targets are or how many
+  a sweep missed. That is the simulation's ground truth, shown to the user on the
   map and not to the model.
 - **`plan_scan` checks one battery.** Scans fly as one flight with no charge
   stops, so the tool estimates the scan's energy and returns
-  `fits_one_battery` and an estimate per hole, and the prompt tells the model
+  `fits_one_battery` and an estimate per area, and the prompt tells the model
   to offer separate scans when it doesn't fit.
 - **Map actions go to the UI.** `focus_map` and `preview_path` add actions
   (`focus`, `preview`) to the reply, and the frontend acts on them. The reply
   also carries a full state snapshot, so the map always shows what the agent
   selected.
-- **The system prompt holds the course facts** (par, length and fairway area
-  for each hole), so most requests don't need a `list_holes` call. It also
+- **The system prompt holds the site facts** (each area's number, name,
+  size and distance from the dock), so most requests don't need a
+  `list_areas` call. It also
   sets the rules: quote tool numbers, a new survey request without "add"
   replaces the selection, say so when something is ambiguous instead of
   guessing.
 - **Errors go back to the model.** A tool that raises an error, or rejects bad
-  input (hole 12, a green that isn't mapped), returns `{"error": ...}` with
+  input (an area that doesn't exist), returns `{"error": ...}` with
   `is_error`, so the model can fix the call or tell the user. If the API call
   itself fails, the turn's messages are rolled back so the history stays
   valid.
