@@ -89,7 +89,7 @@ def test_plan_scan_and_repair_tools():
     sim = DroneSim(site.frame)
     q = TaskQueue(site, sim)
     field = DivotField(site, q, sim)
-    field.scatter(4, areas=[2], seed=1)
+    field.scatter(4, areas=[2], seed=1, clutter=0)
     agent = Agent(site, state, q, field)
     actions = []
     out = agent.run_tool("plan_scan", {"areas": [1, 2]}, actions)
@@ -115,6 +115,51 @@ def test_plan_scan_and_repair_tools():
     actions = []
     rep = agent.run_tool("plan_confirm", {}, actions)
     assert rep["counts"]["pending"] == 1 and len(rep["legs"]) == 1
-    assert {"type": "offer_fly", "what": "confirm"} in actions
+    offer = next(a for a in actions if a["type"] == "offer_fly")
+    assert offer["what"] == "confirm" and offer["sensor"] == "magnetometer" and offer["swap_from"] == "thermal"
+    assert rep["confirm"]["full_path"]["batteries"] > 1 and rep["confirm"]["full_path"]["supported"] is False
+    # Skipping a stage: plan_confirm moves on to the next sensor; the sweep can't be skipped.
+    out = agent.run_tool("skip_stage", {"stage": "magnetometer"}, [])
+    assert {"id": "magnetometer", "status": "skipped"} in out["stages"] and "magnetometer" in q.skipped
+    assert agent.run_tool("plan_confirm", {}, [])["confirm"]["sensor"] == "gpr"
+    assert "error" in agent.run_tool("skip_stage", {"stage": "sweep"}, [])
+    agent.run_tool("skip_stage", {"stage": "magnetometer", "skip": False}, [])
+    brief = agent.run_tool("get_tasks", {}, [])
+    assert brief["skipped_stages"] == [] and brief["clock"]["thermal"] in ("good", "fair", "poor")
     assert "error" in agent.run_tool("plan_scan", {"areas": [12]}, [])
 
+
+
+def test_start_flight_only_for_an_offered_plan_on_the_users_turn():
+    import asyncio
+    import threading
+
+    site = Site()
+    state = MissionState(site)
+    agent = Agent(site, state)
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+    started = []
+
+    class Flights:
+        async def start_sweep(self):
+            started.append("sweep")
+            return {"route_m": 100}
+
+        async def start_confirm(self, sensor):
+            started.append(sensor)
+            return {}
+
+    Flights.loop = loop
+    agent.flights = Flights()
+    assert "error" in agent.run_tool("start_flight", {"what": "sweep"}, [])  # nothing offered yet
+    actions: list[dict] = []
+    agent.run_tool("select_area", {"areas": [2]}, actions)
+    agent.run_tool("preview_path", {}, actions)
+    agent._user_turn = False
+    assert "error" in agent.run_tool("start_flight", {"what": "sweep"}, [])  # automatic update
+    agent._user_turn = True
+    assert agent.run_tool("start_flight", {"what": "sweep"}, [])["started"] == "sweep"
+    assert started == ["sweep"]
+    assert "error" in agent.run_tool("start_flight", {"what": "sweep"}, [])  # an offer flies once
+    loop.call_soon_threadsafe(loop.stop)

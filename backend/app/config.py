@@ -29,6 +29,11 @@ GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
 SIM_SPEEDUP = float(os.getenv("SIM_SPEEDUP", "5"))
 SIM_SPEEDUP_SET = bool(os.getenv("SIM_SPEEDUP", "").strip())
 
+# Let the agent start a flight when the user asks for it in the chat ("go",
+# "run the magnetometer on the suspects"), for a plan it already showed.
+# Off: only the Fly / Run queue buttons start flights.
+AGENT_CAN_FLY = os.getenv("AGENT_CAN_FLY", "1").strip().lower() not in ("0", "false", "no", "off")
+
 # Which drone the Fly button flies: "sim" (the built-in point-mass sim) or
 # "sitl" (ArduPilot SITL over MAVLink, see docs/concepts/sitl.md).
 FLIGHT_BACKEND = os.getenv("FLIGHT_BACKEND", "sim").strip().lower()

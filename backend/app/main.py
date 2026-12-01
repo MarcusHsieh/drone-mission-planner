@@ -29,6 +29,7 @@ from .sim import DroneSim
 from .sitl_drone import SitlDrone
 from .state import MissionState
 from .scan import DivotField
+from .stages import SKIPPABLE, resweep_done, stages
 from .task_queue import TaskQueue
 from .w3w import W3WCache
 
@@ -51,11 +52,38 @@ agent = Agent(site, state, tasks, field)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    flights.loop = asyncio.get_running_loop()
     await sim.on_startup()
     tasks.charger.ensure_running()  # passive charging whenever the drone sits on the dock
     yield
     await tasks.charger.stop()
 
+
+class Flights:
+    """Starting flights, shared by the buttons and the agent (which runs in a
+    worker thread and schedules these on the app's loop)."""
+
+    loop: asyncio.AbstractEventLoop | None = None
+
+    async def start_sweep(self) -> dict:
+        if tasks.running:
+            raise RuntimeError("The task queue is running. Abort it first.")
+        route = state.route()
+        if not route:
+            raise ValueError("Preview a path first.")
+        areas = sorted({a for g in state.snapshot(include_cells=False)["groups"] for a in g["areas"]})
+        field.start_scan(route["waypoints"], areas)
+        return {"route_m": round(route["total_m"])}
+
+    async def start_confirm(self, sensor: str | None) -> dict:
+        if field.scanning:
+            raise RuntimeError("A sweep is flying. Run the queue after it lands.")
+        tasks.start(sensor)
+        return {"sensor": tasks.sensor, "suspects": sum(t.status == "pending" for t in tasks.tasks.values())}
+
+
+flights = Flights()
+agent.flights = flights
 
 app = FastAPI(title="Drone Mission Planner (M1 demo)", lifespan=lifespan)
 
@@ -134,40 +162,69 @@ async def chat(req: ChatReq) -> dict:
 
 
 class FlightEventReq(BaseModel):
-    kind: Literal["sweep_done", "confirm_done"]
+    kind: Literal["sweep_done", "confirm_done", "thermal_window"]
 
 
 _reported: set[str] = set()
 
 
+def _resweep_window() -> dict | None:
+    """The re-sweep to offer now: a good thermal window is open, a sweep is done,
+    the re-sweep isn't done or skipped, and nothing is flying."""
+    clock = field.clock.snapshot()
+    done = [s for s in field.sweeps if not s["aborted"]]
+    if clock["thermal"] != "good" or not done or field.scanning or tasks.running:
+        return None
+    if "resweep" in tasks.skipped or resweep_done(field):
+        return None
+    first = done[0]
+    return {
+        "key": f"window:{clock['windows_opened']}",
+        "time": clock["time"], "window_ends": clock["window_ends"], "why": clock["why"],
+        "first_sweep": {"time": first["time"], "thermal": first["thermal"], "found": first["found"], "areas": first["areas"]},
+    }  # fmt: skip
+
+
 @app.post("/api/agent/event")
 async def flight_event(req: FlightEventReq) -> dict:
-    """A sweep or confirm run ended: the agent reports it and offers the next step.
+    """A sweep or confirm run ended, or a good thermal window opened: the agent
+    reports it and offers the next step.
 
     The browser calls this when it sees a flight end. The facts come from the
     planner's own state, and each flight is reported once, however many tabs
     are open (later calls get 409).
     """
-    if req.kind == "sweep_done":
+    window = _resweep_window()
+    if req.kind == "thermal_window":
+        if window is None:
+            raise HTTPException(409, "No re-sweep to offer now")
+        key, facts = window["key"], window
+    elif req.kind == "sweep_done":
         ls = field.last_scan
         if field.scanning or not ls:
             raise HTTPException(409, "No finished sweep to report")
-        key, facts = f"sweep:{ls['index']}", ls
+        key, facts = f"sweep:{ls['index']}", {**ls}
     else:
         if tasks.running or not tasks.runs:
             raise HTTPException(409, "No finished confirm run to report")
         key, facts = f"confirm:{tasks.runs}", {"phase": tasks.phase, "message": tasks.message}
+    if req.kind != "thermal_window":
+        # One prompt per window: a flight report made while the window is open offers the re-sweep too.
+        facts["clock"] = field.clock.snapshot()
+        if window is not None and window["key"] not in _reported:
+            facts["resweep"] = window
+            _reported.add(window["key"])
     if key in _reported:
         raise HTTPException(409, "Already reported")
     _reported.add(key)
-    return await _agent_turn(agent.flight_report(req.kind, facts))
+    return await _agent_turn(agent.flight_report(req.kind, facts), from_user=False)
 
 
-async def _agent_turn(text: str) -> dict:
+async def _agent_turn(text: str, from_user: bool = True) -> dict:
     if not config.ANTHROPIC_API_KEY:
         raise HTTPException(503, "The agent needs ANTHROPIC_API_KEY in backend/.env. Restart the backend after adding it.")
     try:
-        out = await run_in_threadpool(agent.chat, text)
+        out = await run_in_threadpool(agent.chat, text, from_user)
     except anthropic.AuthenticationError:
         raise HTTPException(502, "Claude rejected the API key. Check ANTHROPIC_API_KEY in backend/.env.")
     except anthropic.NotFoundError:
@@ -180,6 +237,32 @@ async def _agent_turn(text: str) -> dict:
         raise HTTPException(502, "Could not reach the Claude API. Check the network.")
     out["state"] = state.snapshot()
     return out
+
+
+class ClockReq(BaseModel):
+    hour: float | None = Field(default=None, ge=0, lt=24)
+    speedup: float | None = Field(default=None, ge=0, le=3600)
+
+
+@app.post("/api/clock")
+def set_clock(req: ClockReq) -> dict:
+    """Set the simulated time of day (and how fast it runs), e.g. jump to dusk."""
+    field.clock.set(req.hour, req.speedup)
+    return queue_snapshot()
+
+
+class SkipReq(BaseModel):
+    stage: Literal[SKIPPABLE]  # type: ignore[valid-type]
+    skip: bool = True
+
+
+@app.post("/api/stages/skip")
+def skip_stage(req: SkipReq) -> dict:
+    """Skip a stage of the plan (or bring it back), e.g. to keep a demo short."""
+    if tasks.running and tasks.sensor == req.stage:
+        raise HTTPException(409, "That stage is flying. Abort it first.")
+    (tasks.skipped.add if req.skip else tasks.skipped.discard)(req.stage)
+    return queue_snapshot()
 
 
 @app.post("/api/agent/reset")
@@ -204,7 +287,7 @@ class DivotReq(BaseModel):
 
 
 def queue_snapshot() -> dict:
-    return {**tasks.snapshot(), "field": field.snapshot()}
+    return {**tasks.snapshot(), "field": field.snapshot(), "stages": stages(field, tasks, state, site)}
 
 
 @app.get("/api/queue")
@@ -219,6 +302,7 @@ class PlacedReq(BaseModel):
     count: int = Field(default=10, ge=1, le=200)
     areas: list[int] | None = None
     seed: int | None = None
+    clutter: float = Field(default=0.4, ge=0, le=3)  # scatter: clutter pieces per mine
 
 
 @app.post("/api/field/divots")
@@ -233,7 +317,7 @@ def field_divots(req: PlacedReq) -> dict:
         field.clear()
     else:
         try:
-            field.scatter(req.count, req.areas, req.seed)
+            field.scatter(req.count, req.areas, req.seed, req.clutter)
         except ValueError as e:
             raise HTTPException(400, str(e))
     return queue_snapshot()
@@ -257,13 +341,17 @@ def queue_clear() -> dict:
     return queue_snapshot()
 
 
+class RunReq(BaseModel):
+    sensor: Literal["magnetometer", "gpr"] | None = None  # the confirm sensor; None keeps the current one
+
+
 @app.post("/api/queue/run")
-async def queue_run() -> dict:
-    if field.scanning:
-        raise HTTPException(409, "A sweep is flying. Run the queue after it lands.")
+async def queue_run(req: RunReq | None = None) -> dict:
+    """Fly the confirm run: swap to the sensor on the dock if needed, then visit
+    every suspect without a reading from it, in legs with charge stops."""
     try:
-        tasks.start()
-    except RuntimeError as e:
+        await flights.start_confirm(req.sensor if req else None)
+    except (RuntimeError, ValueError) as e:
         raise HTTPException(409, str(e))
     return queue_snapshot()
 
@@ -282,16 +370,13 @@ async def fly() -> dict:
     """Fly the previewed path as a sweep: the camera is always on and finds
     any placed divots under it (scan.py). It waits on the dock only if the
     pack is short of this flight plus the reserve."""
-    if tasks.running:
-        raise HTTPException(409, "The task queue is running. Abort it first.")
-    route = state.route()
-    if not route:
-        raise HTTPException(400, "Preview a path first.")
     try:
-        field.start_scan(route["waypoints"])
+        r = await flights.start_sweep()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     except RuntimeError as e:
         raise HTTPException(409, str(e))
-    return {"ok": True, "route_m": round(route["total_m"])}
+    return {"ok": True, **r}
 
 
 @app.post("/api/abort")

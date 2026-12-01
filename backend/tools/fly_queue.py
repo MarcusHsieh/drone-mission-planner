@@ -55,7 +55,7 @@ async def run(args) -> dict:
     scan_report = None
     if args.scan_areas:
         field = DivotField(site, q, drone, seed=args.seed)
-        field.scatter(args.divots, args.scan_areas, args.seed)
+        field.scatter(args.divots, args.scan_areas, args.seed, clutter=0)
         state = MissionState(site)
         plan = Agent(site, state, q, field).run_tool("plan_scan", {"areas": args.scan_areas}, [])
         print(f"Scan plan: {plan}", flush=True)

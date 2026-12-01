@@ -68,10 +68,18 @@ is the other way around. Splitting the work this way means:
   number, add or remove), `clear_selection`, `get_groups`, `focus_map`,
   `preview_path`, and for sweeps and suspects `plan_scan`, `get_tasks` and
   `plan_confirm` (see [Task queue](task-queue.md#scan-then-repair)). There is
-  no tool to fly, scan, run the queue or abort. Starting a flight is always a
+  no tool to scan or abort, and the buttons remain the main way to fly. Until D15, starting a flight was always a
   human pressing **Fly** or **Run queue** (decided again on
   2026-11-23 when the scan tools were added, see D11).
-- **The agent can offer a Fly button, not press it.** After `plan_scan` (only
+- **It can start a flight you ask for (D15).** `start_flight` works only:
+  - on a turn you typed,
+  - for a plan it offered in this conversation,
+  - once per offer.
+
+  Automatic flight reports never start one, and `AGENT_CAN_FLY=0` turns it
+  off. `plan_confirm` takes a `sensor` (magnetometer or gpr) and returns the
+  dock swap and the full-path estimate. See [Sensors](sensors.md).
+- **The agent can offer a Fly button.** After `plan_scan` (only
   when the sweep fits one battery), `preview_path` (unless the energy model
   says it doesn't fit) or `plan_confirm` (when there are legs), the tool adds
   an `offer_fly` action, and the chat shows **Fly sweep** or **Fly confirm
@@ -86,6 +94,15 @@ is the other way around. Splitting the work this way means:
   and asks the agent to summarize and offer the next step, usually by calling
   `plan_confirm` so a **Fly confirm run** button appears. Each flight is
   reported once, however many tabs are open.
+- **It offers the thermal re-sweep when a window opens.** The simulated clock
+  (Plan panel: Dawn, Noon, Dusk) opens a good thermal window at 05:30 and
+  17:00. If a sweep is done, the re-sweep isn't done or skipped, and nothing
+  is flying, the browser sends `thermal_window` to the same endpoint and the
+  agent offers a second sweep with `preview_path`. It prompts once per window.
+  A flight report made while the window is open mentions the re-sweep
+  instead, so the agent isn't prompted twice.
+- **`skip_stage`** skips the re-sweep, the magnetometer or GPR (or brings one
+  back) when you ask, for example for a short demo.
 - **The agent only knows what the drone would know.** `get_tasks` gives how
   many suspects sweeps found, never where the hidden targets are or how many
   a sweep missed. That is the simulation's ground truth, shown to the user on the

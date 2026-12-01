@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import random
 from typing import Any
 
 from . import vitals
@@ -29,6 +30,7 @@ from .charge_plan import LegPlan, QueuePlan, plan_queue
 from .charger import DockCharger, need_pct
 from .survey_site import Site
 from .energy import EnergyModel
+from .sensors import CONFIRM_ORDER, SENSORS, SensorRack, simulate_reading, update
 from .tasks import MAX_ATTEMPTS, Task, generate_divots
 from .vehicle import LegProgress, VehicleLink, leg_mission
 
@@ -57,6 +59,14 @@ class TaskQueue:
         self._runner: asyncio.Task | None = None
         self._next_id = 1
         self.runs = 0  # queue runs started, so the app can tell when a new one has finished
+        self.rack = SensorRack(log=self._log)
+        self.skipped: set[str] = set()  # plan stages the user chose to skip (stages.SKIPPABLE)
+        self.sensor = CONFIRM_ORDER[0]  # the confirm sensor of the current or last run
+        # Simulation only: what each task really is (from the placed object a sweep
+        # found, or drawn when tasks are generated). Used to draw mock readings;
+        # nothing the planner decides reads it.
+        self.truth: dict[str, str] = {}
+        self._rng = random.Random()
 
     @property
     def running(self) -> bool:
@@ -79,14 +89,19 @@ class TaskQueue:
             self.tasks, self.flown, self._next_id = {}, [], 1
         new = generate_divots(self.site, count, areas, seed, service_s, self._next_id)
         self._next_id += len(new)
+        rng = random.Random(seed)
+        for t in new:
+            self.truth[t.id] = rng.choice(("mine_metal", "mine_plastic", "mine_metal", "clutter_metal", "clutter_other"))
         self.tasks.update({t.id: t for t in new})
         self.phase = "idle"
         self.replan()
         self.message = f"{len(new)} suspects added. {self._plan_summary()}"
 
-    def add_found(self, x: float, y: float, area: int | None, note: str = "", service_s: float = SERVICE_S) -> Task:
+    def add_found(self, x: float, y: float, area: int | None, note: str = "", service_s: float = SERVICE_S, truth: str | None = None) -> Task:
         """Add one task found by a scan (or any other source) and plan it in."""
         t = Task(id=f"D{self._next_id:02d}", kind="suspect", x=x, y=y, area=area, service_s=service_s, note=note)
+        if truth:
+            self.truth[t.id] = truth
         self._next_id += 1
         self.tasks[t.id] = t
         if not self.running:
@@ -100,6 +115,7 @@ class TaskQueue:
         if self.running:
             raise RuntimeError("The queue is running. Abort it first.")
         self.tasks, self.flown, self.plan, self._next_id = {}, [], None, 1
+        self.truth = {}
         self.phase = "idle"
         self.message = "No tasks. Sweep an area or generate suspects to fill the queue."
         self._changed()
@@ -126,11 +142,43 @@ class TaskQueue:
         return f"{len(p.legs)} leg{'s' if len(p.legs) != 1 else ''}, {stops} charge stop{'s' if stops != 1 else ''}."
 
     # -- running ---------------------------------------------------------------------
-    def start(self) -> None:
+    def todo(self, sensor: str) -> list[Task]:
+        """Suspects that still need a reading from this sensor."""
+        return [t for t in self.tasks.values() if t.status != "failed" and not any(r["sensor"] == sensor for r in t.readings)]
+
+    def set_sensor(self, sensor: str) -> None:
+        """Point the queue at a confirm sensor: every suspect without a reading
+        from it is pending again, the rest count as done for this run."""
+        if sensor not in SENSORS or SENSORS[sensor].role != "confirm":
+            raise ValueError(f"{sensor!r} is not a confirm sensor. Use one of {list(CONFIRM_ORDER)}.")
+        if self.running:
+            raise RuntimeError("The queue is running. Abort it first.")
+        if sensor != self.sensor:
+            self.sensor = sensor
+            self.flown = []
+        for t in self.tasks.values():
+            if t.status == "failed":
+                continue
+            has = any(r["sensor"] == sensor for r in t.readings)
+            t.status, t.sensor = ("done" if has else "pending"), sensor
+            if not has:
+                t.attempts = 0
+        self.replan()
+
+    def next_sensor(self) -> str | None:
+        """The first confirm sensor in the plan's order that still has suspects to read."""
+        if not self.tasks:
+            return None
+        return next((s for s in CONFIRM_ORDER if s not in self.skipped and self.todo(s)), None)
+
+    def start(self, sensor: str | None = None) -> None:
         if self.running:
             raise RuntimeError("Already running")
+        sensor = sensor or self.sensor
+        if sensor != self.sensor or not any(t.status == "pending" for t in self.tasks.values()):
+            self.set_sensor(sensor)
         if not any(t.status == "pending" for t in self.tasks.values()):
-            raise RuntimeError("No pending tasks. Sweep an area or generate suspects first.")
+            raise RuntimeError(f"No suspects need a {SENSORS[sensor].name.lower()} reading. Sweep an area or generate suspects first.")
         if self.link.flying:
             raise RuntimeError("The drone is already flying")
         if not getattr(self.link, "connected", True):
@@ -151,6 +199,9 @@ class TaskQueue:
 
     async def _run(self) -> None:
         try:
+            if not await self.rack.mount(self.sensor, lambda: self.abort_requested):
+                self.phase, self.message = "aborted", "Aborted during the sensor swap. Remaining tasks are pending."
+                return
             if self.plan is None:
                 self.replan()
             while True:
@@ -265,8 +316,35 @@ class TaskQueue:
                 changed = True
                 if want == "done":
                     t.note = ""
+                    self._read(t)
         if changed:
             self._changed()
+
+    def thermal_readings(self, task_ids: list[str]) -> int:
+        """A sweep in a good thermal window read these suspects (once each)."""
+        s = SENSORS["thermal_read"]
+        n = 0
+        for tid in task_ids:
+            t = self.tasks[tid]
+            if any(r["sensor"] == s.id for r in t.readings):
+                continue
+            positive = simulate_reading(s, self.truth.get(t.id), self._rng)
+            t.p_mine = update(t.p_mine, s, positive)
+            t.readings.append({"sensor": s.id, "positive": positive, "p_after": round(t.p_mine, 3)})
+            n += 1
+        if n:
+            self._log(f"Thermal re-sweep: {n} suspect(s) read with good thermal contrast")
+            self._changed()
+        return n
+
+    def _read(self, t: Task) -> None:
+        """The mounted confirm sensor's reading at this suspect (a mock-up in this build)."""
+        s = SENSORS[self.sensor]
+        if any(r["sensor"] == s.id for r in t.readings):
+            return
+        positive = simulate_reading(s, self.truth.get(t.id), self._rng)
+        t.p_mine = update(t.p_mine, s, positive)
+        t.readings.append({"sensor": s.id, "positive": positive, "p_after": round(t.p_mine, 3)})
 
     async def wait_for_charge(self, flight_mah: float, what: str, should_stop=None) -> bool:
         """Wait on the dock until the pack holds enough for a flight of flight_mah
@@ -302,6 +380,9 @@ class TaskQueue:
             "tasks": [t.to_json(self.site) for t in tasks],
             "legs": legs,
             "runs": self.runs,
+            "sensor": self.sensor,
+            "skipped": sorted(self.skipped),
+            "rack": self.rack.snapshot(),
             "remaining": {
                 "legs": len(remaining),
                 # Every remaining leg needs a charge first, except the very first leg of the queue.
