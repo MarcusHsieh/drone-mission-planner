@@ -25,6 +25,7 @@ have what you need:
 | --- | --- |
 | [System overview](system-overview.md) | The simplified block diagram: what each part of the system does and how a job runs, with no technical detail |
 | [System block diagram](system-block-diagram.md) | The technical block diagram: flight-controller ports and protocols, data paths and bandwidth, power distribution, the planner's software blocks, fusion, the sensor module swap, what each sensor can detect, and open decisions |
+| [Software block diagram and mission flow](software-diagrams.md) | Presentation diagrams: the planner software and its path to the real drone, and the mission flow from picking an area to the probability map |
 | [Coordinate frame and grid](concepts/coordinate-frame-and-grid.md) | The dock-centered local frame, the 3 m cell grid, and how cells become groups |
 | [Coverage path planning](concepts/coverage-planning.md) | Pass spacing, boustrophedon decomposition, sweep angle search, and tour ordering |
 | [Site data](concepts/site-data.md) | The test field: the OpenStreetMap snapshot, the two survey areas, the dock and its elevation |
