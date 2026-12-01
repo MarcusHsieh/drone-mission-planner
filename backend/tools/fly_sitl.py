@@ -53,8 +53,10 @@ def fly(area: int, connection: str, timeout_s: float, quiet: bool = False) -> di
     drone.start(route["waypoints"])
     t0 = time.monotonic()
     last = ""
+    speedup = 1.0
     while not drone.wait_done(1.0):
         tel = drone.telemetry()
+        speedup = max(speedup, tel["speedup"])
         line = f"[{time.monotonic() - t0:5.0f}s] {tel['mode']:<9} alt {tel['alt_m']:5.1f} m  {tel['message']}"
         if not quiet and line[9:] != last:
             print(line, flush=True)
@@ -82,6 +84,7 @@ def fly(area: int, connection: str, timeout_s: float, quiet: bool = False) -> di
         "max_deviation_m": round(max_dev, 1),
         "landed_from_dock_m": round(math.hypot(*land_xy), 2),
         "flight_time_s": drone.telemetry()["elapsed_s"],
+        "speedup": speedup,  # measured: sim time over wall time while armed
         "armed": drone.v["armed"],
     }
     report["ok"] = (

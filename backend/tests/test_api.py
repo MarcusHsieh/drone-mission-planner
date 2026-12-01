@@ -85,3 +85,19 @@ def test_building_heights():
     ]})  # fmt: skip
     assert [f["properties"]["osm_way"] for f in fc["features"]] == [1]
     assert fc["features"][0]["properties"]["height"] == 6.0
+
+
+def test_flight_report_is_sent_once_per_flight(monkeypatch):
+    """When a sweep ends the app asks the agent to report it; each sweep is reported once."""
+    from app import main
+
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "x")
+    sent: list[str] = []
+    monkeypatch.setattr(main.agent, "chat", lambda text: sent.append(text) or {"reply": "ok", "actions": []})
+    monkeypatch.setattr(main.field, "scanning", False)
+    monkeypatch.setattr(main.field, "last_scan", {"index": 99, "found": 3, "not_covered": 0, "aborted": False})
+    with TestClient(app) as c:
+        assert c.post("/api/agent/event", json={"kind": "sweep_done"}).status_code == 200
+        assert c.post("/api/agent/event", json={"kind": "sweep_done"}).status_code == 409  # another tab
+        assert c.post("/api/agent/event", json={"kind": "bogus"}).status_code == 422
+    assert len(sent) == 1 and "Sweep 99 just finished: 3 new suspect(s)" in sent[0] and "plan_confirm" in sent[0]

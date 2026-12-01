@@ -23,7 +23,11 @@ W3W_API_KEY = os.getenv("W3W_API_KEY", "")
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
 
 # Simulated flight runs faster than real time so a demo flight takes about a minute.
+# The built-in sim always uses it. With FLIGHT_BACKEND=sitl it is sent to SITL as
+# the SIM_SPEEDUP parameter on connect, but only when it is set in the
+# environment or .env, so SITL otherwise keeps the speed it was started with.
 SIM_SPEEDUP = float(os.getenv("SIM_SPEEDUP", "5"))
+SIM_SPEEDUP_SET = bool(os.getenv("SIM_SPEEDUP", "").strip())
 
 # Which drone the Fly button flies: "sim" (the built-in point-mass sim) or
 # "sitl" (ArduPilot SITL over MAVLink, see docs/concepts/sitl.md).

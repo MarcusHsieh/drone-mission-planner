@@ -69,8 +69,23 @@ is the other way around. Splitting the work this way means:
   `preview_path`, and for sweeps and suspects `plan_scan`, `get_tasks` and
   `plan_confirm` (see [Task queue](task-queue.md#scan-then-repair)). There is
   no tool to fly, scan, run the queue or abort. Starting a flight is always a
-  human pressing **Fly survey** or **Run queue** (decided again on
+  human pressing **Fly** or **Run queue** (decided again on
   2026-11-23 when the scan tools were added, see D11).
+- **The agent can offer a Fly button, not press it.** After `plan_scan` (only
+  when the sweep fits one battery), `preview_path` (unless the energy model
+  says it doesn't fit) or `plan_confirm` (when there are legs), the tool adds
+  an `offer_fly` action, and the chat shows **Fly sweep** or **Fly confirm
+  run** under the reply. Pressing it does exactly what Fly or Run queue does,
+  with the same checks. Only the newest offer stays live, so an old button
+  can't fly a plan that has since changed; it also greys out whenever the
+  panel button it stands for is disabled.
+- **It reports each flight when it ends.** When the browser sees a sweep or a
+  confirm run end, it calls `POST /api/agent/event`. The backend builds the
+  turn from its own state (sweep number, suspects found, aborted or not, or
+  the queue's result), marks it as an automatic update rather than the user,
+  and asks the agent to summarize and offer the next step, usually by calling
+  `plan_confirm` so a **Fly confirm run** button appears. Each flight is
+  reported once, however many tabs are open.
 - **The agent only knows what the drone would know.** `get_tasks` gives how
   many suspects sweeps found, never where the hidden targets are or how many
   a sweep missed. That is the simulation's ground truth, shown to the user on the

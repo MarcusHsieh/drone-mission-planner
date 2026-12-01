@@ -45,7 +45,7 @@ def test_survey_whole_field_flow():
     assert [t["name"] for t in out["tool_calls"]] == ["select_area", "focus_map", "preview_path"]
     assert all(t["ok"] for t in out["tool_calls"])
     kinds = [a["type"] for a in out["actions"]]
-    assert kinds == ["focus", "preview"]
+    assert kinds == ["focus", "preview", "offer_fly"]  # no energy model here, so Fly is offered
     assert len(state.groups) == 2 and len(state.previews) == 2
     # Both tool results went back in one user message, and history alternates.
     second = fake.calls[1]["messages"]
@@ -104,7 +104,17 @@ def test_plan_scan_and_repair_tools():
     brief = agent.run_tool("get_tasks", {}, [])
     assert brief["scan"] == {"scans_flown": 0, "scanning": False, "suspects_found": 0}
     assert "placed" not in str(brief)
+    # The agent never flies. It can only make the app show a Fly button, and only for a sweep that fits.
+    actions = []
+    out = agent.run_tool("plan_scan", {"areas": [2]}, actions)
+    assert out["fits_one_battery"] is True and {"type": "offer_fly", "what": "sweep"} in actions
+    actions = []
+    agent.run_tool("plan_confirm", {}, actions)  # nothing found yet: no confirm run to offer
+    assert actions == []
     q.add_found(50.0, 50.0, None)
-    rep = agent.run_tool("plan_confirm", {}, [])
+    actions = []
+    rep = agent.run_tool("plan_confirm", {}, actions)
     assert rep["counts"]["pending"] == 1 and len(rep["legs"]) == 1
+    assert {"type": "offer_fly", "what": "confirm"} in actions
     assert "error" in agent.run_tool("plan_scan", {"areas": [12]}, [])
+

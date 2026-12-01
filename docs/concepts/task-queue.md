@@ -60,7 +60,7 @@ The tasks can also come from a scan instead of being generated:
    west field (its sweep fits on one battery). They are the simulation's ground truth: white
    rings on the map, invisible to the planner and the agent.
 2. **Survey**: select an area and preview its path (or ask the agent: "plan
-   a sweep of the west field", which calls `plan_scan`), then **Fly survey**.
+   a sweep of the west field", which calls `plan_scan`), then **Fly** (or the **Fly sweep** button the agent offers in the chat).
    There is one survey flight: the camera is always on (mj, 2026-11-24; there
    used to be a separate camera-off Fly). The drone flies the coverage path. Every hidden target that passes
    under the camera footprint at survey altitude is found and becomes a

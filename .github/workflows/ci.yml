@@ -50,8 +50,10 @@ jobs:
           # mode=max keeps the compile stage too, which is the slow part.
           cache-from: type=gha,scope=sitl
           cache-to: type=gha,scope=sitl,mode=max
-      - name: Start SITL at 10x speed
-        run: SPEEDUP=10 docker compose -f sitl/compose.yaml up -d --no-build
+      # SITL starts at real time; the planner's SIM_SPEEDUP=10 below speeds it
+      # up over MAVLink, and test_sitl_flight checks the measured speedup.
+      - name: Start SITL
+        run: SPEEDUP=1 docker compose -f sitl/compose.yaml up -d --no-build
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -59,6 +61,7 @@ jobs:
         working-directory: backend
         env:
           SITL_TEST: "1"
+          SIM_SPEEDUP: "10"
         run: |
           uv sync --locked
           uv run pytest -q -s tests/test_sitl_flight.py tests/test_sitl_queue.py

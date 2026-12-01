@@ -100,7 +100,7 @@ What it does today:
   under its footprint, then revisit each suspect with the queue. The agent
   plans both ("plan a sweep of the east field", "plan the confirm run"); you
   start each flight.
-- **Simulated drone**: Fly survey takes off from the dock, flies the preview
+- **Simulated drone**: Fly takes off from the dock, flies the preview
   with the camera on, returns and lands, with live telemetry (mode, battery, altitude, speed, heading, GPS)
   over a WebSocket. Abort returns to the dock.
 - **ArduPilot SITL** (optional): with `FLIGHT_BACKEND=sitl`, Fly uploads the
@@ -152,7 +152,7 @@ For frontend development with hot reload, run the backend as above and
 | `AGENT_EFFORT` | `medium` | `low` is faster and cheaper, `high` is more careful. |
 | `W3W_API_KEY` | (none) | Optional. Without it the cell popup says what3words is not configured. |
 | `GOOGLE_MAPS_API_KEY` | (none) | Optional. Google photorealistic 3D buildings and trees in the 3D view. Without it the 3D view shows OSM building boxes. See [3D buildings and trees](docs/concepts/sitl.md#3d-buildings-and-trees). |
-| `SIM_SPEEDUP` | `5` | Simulated flight speed relative to real time (built-in sim only). |
+| `SIM_SPEEDUP` | `5` | Simulated flight speed relative to real time. The built-in sim always uses it. With `FLIGHT_BACKEND=sitl`, setting it (here or in the environment) also sets SITL's `SIM_SPEEDUP` parameter on connect, overriding the `SPEEDUP` SITL was started with. Charging has its own `CHARGE_SPEEDUP`. |
 | `FLIGHT_BACKEND` | `sim` | `sim` for the built-in sim, `sitl` to fly on ArduPilot SITL. |
 | `SITL_CONNECTION` | `tcp:127.0.0.1:5760` | Where SITL's MAVLink port is (only with `FLIGHT_BACKEND=sitl`). |
 | `ENERGY_PACK_MAH`, `ENERGY_RESERVE_PCT`, `ENERGY_MARGIN`, `ENERGY_HOVER_A`, ... | `5000`, `30`, `1.15`, `20`, ... | The task queue's energy model. All placeholders; see [Task queue settings](docs/concepts/task-queue.md#settings-backendenv). |
@@ -173,12 +173,13 @@ the backend.
    fit on one battery by the energy model, but each area does.
 4. Click a few cells or shift-drag a box to show manual editing. Groups
    update and keep their numbers.
-5. Click **Preview path**, then **Fly survey**. Watch the simulated drone fly the
+5. Click **Preview path**, then **Fly** (in the Flight panel at the bottom right). Watch the simulated drone fly the
    route and land on the dock.
 6. Sweep then confirm: in **Tasks**, **Scatter 10 in area 1** (or **Place on
    map**) to hide simulated targets, ask the agent to **plan a sweep of the
-   west field**, press **Fly survey**, then ask it to **plan the confirm run**
-   and press **Run queue**. The suspects and the planned legs show on the
+   west field**, press the **Fly sweep** button the agent puts under its reply
+   (or **Fly** in the Flight panel), then ask it to **plan the confirm run** and
+   press **Fly confirm run** (or **Run queue** in Tasks). The suspects and the planned legs show on the
    map; the drone flies a leg, lands, charges and flies the next, and the
    suspects turn green as they are visited.
 7. Or skip the sweep: **Generate tasks** (20 suspects), then **Run queue**.
@@ -243,8 +244,9 @@ you don't need to open or set up a Linux distro.
    the GCS after Fly uploads it). The planner's own panels cover in-flight
    monitoring; use the GCS for parameters, calibration and setup.
 
-To run the simulation five times faster than real time, set `SPEEDUP`
-first: `$env:SPEEDUP=5; docker compose -f sitl/compose.yaml up` in
+To run the simulation five times faster than real time, set `SIM_SPEEDUP=5`
+in `backend/.env` (the planner sends it to SITL when it connects), or set
+`SPEEDUP` when you start SITL: `$env:SPEEDUP=5; docker compose -f sitl/compose.yaml up` in
 PowerShell (`SPEEDUP=5 docker compose ...` in bash). Ctrl+C stops SITL.
 
 If Fly says it is not connected: check that the SITL container is running

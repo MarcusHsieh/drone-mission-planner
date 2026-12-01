@@ -15,6 +15,8 @@ import anthropic
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from typing import Literal
+
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -128,10 +130,44 @@ def preview_clear() -> dict:
 
 @app.post("/api/agent")
 async def chat(req: ChatReq) -> dict:
+    return await _agent_turn(req.message)
+
+
+class FlightEventReq(BaseModel):
+    kind: Literal["sweep_done", "confirm_done"]
+
+
+_reported: set[str] = set()
+
+
+@app.post("/api/agent/event")
+async def flight_event(req: FlightEventReq) -> dict:
+    """A sweep or confirm run ended: the agent reports it and offers the next step.
+
+    The browser calls this when it sees a flight end. The facts come from the
+    planner's own state, and each flight is reported once, however many tabs
+    are open (later calls get 409).
+    """
+    if req.kind == "sweep_done":
+        ls = field.last_scan
+        if field.scanning or not ls:
+            raise HTTPException(409, "No finished sweep to report")
+        key, facts = f"sweep:{ls['index']}", ls
+    else:
+        if tasks.running or not tasks.runs:
+            raise HTTPException(409, "No finished confirm run to report")
+        key, facts = f"confirm:{tasks.runs}", {"phase": tasks.phase, "message": tasks.message}
+    if key in _reported:
+        raise HTTPException(409, "Already reported")
+    _reported.add(key)
+    return await _agent_turn(agent.flight_report(req.kind, facts))
+
+
+async def _agent_turn(text: str) -> dict:
     if not config.ANTHROPIC_API_KEY:
         raise HTTPException(503, "The agent needs ANTHROPIC_API_KEY in backend/.env. Restart the backend after adding it.")
     try:
-        out = await run_in_threadpool(agent.chat, req.message)
+        out = await run_in_threadpool(agent.chat, text)
     except anthropic.AuthenticationError:
         raise HTTPException(502, "Claude rejected the API key. Check ANTHROPIC_API_KEY in backend/.env.")
     except anthropic.NotFoundError:
@@ -188,7 +224,7 @@ class PlacedReq(BaseModel):
 @app.post("/api/field/divots")
 def field_divots(req: PlacedReq) -> dict:
     if field.scanning:
-        raise HTTPException(409, "A survey is flying. Wait for it to land.")
+        raise HTTPException(409, "A sweep is flying. Wait for it to land.")
     if req.op == "add":
         field.add([site.frame.to_xy(lon, lat) for lon, lat in req.points])
     elif req.op == "remove":
@@ -224,7 +260,7 @@ def queue_clear() -> dict:
 @app.post("/api/queue/run")
 async def queue_run() -> dict:
     if field.scanning:
-        raise HTTPException(409, "A survey is flying. Run the queue after it lands.")
+        raise HTTPException(409, "A sweep is flying. Run the queue after it lands.")
     try:
         tasks.start()
     except RuntimeError as e:
@@ -243,7 +279,7 @@ async def queue_abort() -> dict:
 
 @app.post("/api/fly")
 async def fly() -> dict:
-    """Fly the previewed path as a survey: the camera is always on and finds
+    """Fly the previewed path as a sweep: the camera is always on and finds
     any placed divots under it (scan.py). It waits on the dock only if the
     pack is short of this flight plus the reserve."""
     if tasks.running:

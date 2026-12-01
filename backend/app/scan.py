@@ -4,7 +4,7 @@ The flow this supports:
 
 1. You place divots on the map (or scatter random ones). They are the ground
    truth of the simulation and the planner does not see them.
-2. A **survey** (the Fly button) flies the previewed coverage route with the
+2. A **sweep** (the Fly button) flies the previewed coverage route with the
    camera on; there is no separate camera-off flight. While it flies, any placed divot that passes under the camera
    footprint at survey altitude is found. It becomes a pending task at the
    detected position (the true one plus a small error).
@@ -110,9 +110,9 @@ class DivotField:
 
     # -- scanning ----------------------------------------------------------------------
     def start_scan(self, waypoints: list[tuple[float, float]]) -> None:
-        """Fly the survey route with the camera on."""
+        """Fly the sweep route with the camera on."""
         if self.scanning:
-            raise RuntimeError("A survey is already flying")
+            raise RuntimeError("A sweep is already flying")
         if self.queue.running:
             raise RuntimeError("The task queue is running. Abort it first.")
         if self.link.flying:
@@ -134,16 +134,16 @@ class DivotField:
             model = self.queue.model
             est = estimate_leg(model, waypoints[1:-1], 0.0, model.cruise_alt_m)
             self.waiting = True
-            if not await self.queue.wait_for_charge(est.mah, "the survey", lambda: self.abort_requested):
-                self.queue.phase, self.queue.message = "idle", "Survey aborted before takeoff."
+            if not await self.queue.wait_for_charge(est.mah, "the sweep", lambda: self.abort_requested):
+                self.queue.phase, self.queue.message = "idle", "Sweep aborted before takeoff."
                 return
-            self.queue.phase, self.queue.message = "idle", "Surveying with the camera on."
+            self.queue.phase, self.queue.message = "idle", "Sweeping with the camera on."
             self.queue._changed()
             try:
                 async with self.queue.charger.launching():
                     self.link.start(waypoints)
             except RuntimeError as e:
-                self._log(f"Survey could not start: {e}", vitals.ERROR)
+                self._log(f"Sweep could not start: {e}", vitals.ERROR)
                 return
             finally:
                 self.waiting = False
@@ -165,11 +165,11 @@ class DivotField:
                             d.seen = True
                             tx = d.x + self.rng.gauss(0, POS_ERR_M)
                             ty = d.y + self.rng.gauss(0, POS_ERR_M)
-                            task = self.queue.add_found(tx, ty, d.area, note=f"Found by survey {self.scan_count}")
+                            task = self.queue.add_found(tx, ty, d.area, note=f"Found by sweep {self.scan_count}")
                             d.found_task = task.id
                             d.found_error_m = math.dist((tx, ty), (d.x, d.y))
                             found.append(d.id)
-                            self._log(f"Survey: suspect found in area {d.area or '?'} ({task.id})")
+                            self._log(f"Sweep: suspect found in area {d.area or '?'} ({task.id})")
                     last = here
                 else:
                     last = None
@@ -177,15 +177,15 @@ class DivotField:
         finally:
             self.scanning = self.waiting = False
             never = [d.id for d in self.placed.values() if d.id not in seen_now and not self._found(d)]
-            self.last_scan = {"index": self.scan_count, "found": len(found), "not_covered": len(never)}
+            self.last_scan = {"index": self.scan_count, "found": len(found), "not_covered": len(never), "aborted": self.abort_requested}
             self._log(
-                f"Survey {self.scan_count} done: {len(found)} found, {len(never)} never under the camera",
+                f"Sweep {self.scan_count} done: {len(found)} found, {len(never)} never under the camera",
                 vitals.NOTICE,
             )
             self.queue.replan()
 
     def abort(self) -> None:
-        """Stop a survey: before takeoff it is dropped, in the air the drone returns to the dock."""
+        """Stop a sweep: before takeoff it is dropped, in the air the drone returns to the dock."""
         self.abort_requested = True
         if self.link.flying:
             self.link.abort()

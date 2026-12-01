@@ -38,6 +38,7 @@ os.environ.setdefault("MAVLINK20", "1")
 
 from pymavlink import mavutil  # noqa: E402
 
+from . import config
 from . import mavlink_mission as mm
 from . import vitals
 from .geo import LocalFrame
@@ -91,7 +92,7 @@ class SitlDrone:
         self.route_m = 0.0
         self.flown_m = 0.0
         self.items: list[mm.MissionItem] = []
-        self.reached: list[int] = []  # survey waypoint seqs, in the order the autopilot reported them
+        self.reached: list[int] = []  # sweep waypoint seqs, in the order the autopilot reported them
         self._waypoint_seqs: set[int] = set()
         self.track: list[tuple[float, float]] = []  # (x, y) in the dock frame while armed
         self.arm_boot_ms: int | None = None
@@ -274,6 +275,14 @@ class SitlDrone:
                 m.mav.request_data_stream_send(m.target_system, m.target_component, mavlink.MAV_DATA_STREAM_ALL, 5, 1)
                 # The pack size for the battery panel's mAh gauge.
                 m.mav.param_request_read_send(m.target_system, m.target_component, b"BATT_CAPACITY", -1)
+                if config.SIM_SPEEDUP_SET:
+                    # SITL's own speed (--speedup at start) can be changed live. A real
+                    # autopilot has no SIM_SPEEDUP parameter and ignores this.
+                    m.mav.param_set_send(
+                        m.target_system, m.target_component, b"SIM_SPEEDUP",
+                        float(config.SIM_SPEEDUP), mavlink.MAV_PARAM_TYPE_REAL32,
+                    )  # fmt: skip
+                    self.msglog.add(f"Asked SITL to run at {config.SIM_SPEEDUP:g}x (SIM_SPEEDUP)", vitals.INFO, "planner")
                 self.connected = True
                 self.msglog.add(f"Connected to the autopilot at {self.connection}", vitals.INFO, "planner")
                 if self.phase == "IDLE":
@@ -573,7 +582,7 @@ class SitlDrone:
                     elif self._display_mode() == "TAKEOFF":
                         self.message = "Taking off from the dock"
                     else:
-                        self.message = f"Surveying, {len(self.reached)} of {total} waypoints reached"
+                        self.message = f"Sweeping, {len(self.reached)} of {total} waypoints reached"
                 time.sleep(TICK_S)
             self.phase = "DONE"
             self.message = "Aborted, landed at the dock" if self.abort_requested else "Mission complete, landed at the dock"

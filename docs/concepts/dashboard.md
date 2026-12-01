@@ -14,6 +14,13 @@ panel with a tab. You can:
 - **close** a panel with its ×, and bring it back from **Panels** in the top bar,
 - **Reset layout** to put everything back.
 
+The default layout puts the map on the left. On a screen 1400 px wide or more,
+**Plan** (selected areas, groups and the sweep route) sits above **Tasks**
+(hidden targets and the confirm queue) in a column next to the **Agent**, so
+all three show at once. On a narrower screen Plan and Tasks are tabs below the
+agent. Flight instruments, **Messages** and **Flight** (Fly and Abort at the
+top) run along the bottom.
+
 ![The dashboard during an ArduPilot SITL flight: map, agent and flight panels on top, attitude, battery, GPS, health and messages along the bottom](../img/dashboard-sitl.png)
 
 The layout is saved in the browser's `localStorage`, so each browser keeps its
@@ -32,7 +39,7 @@ shows during a flight:
 | Messages | The autopilot's text messages with severity and time, plus the planner's own events (connected, mode changes, armed, mission uploaded, landed) | `STATUSTEXT` |
 | Link | Whether the browser is getting telemetry, autopilot heartbeat age, packet loss, the vehicle's own drop rate, RC signal | `HEARTBEAT`, MAVLink sequence numbers, `SYS_STATUS`, `RC_CHANNELS` |
 | Rangefinder | Downward distance, in range or not, compared with altitude | `DISTANCE_SENSOR` (pointing down) |
-| Flight | Fly survey (the previewed path, camera on) and Abort, the mode and message, mission progress, waypoints reached, distance to the next waypoint and off the line | `MISSION_CURRENT`, `MISSION_ITEM_REACHED`, `NAV_CONTROLLER_OUTPUT` |
+| Flight | Fly (the previewed sweep, camera on) and Abort at the top, the mode and message, mission progress, waypoints reached, distance to the next waypoint and off the line | `MISSION_CURRENT`, `MISSION_ITEM_REACHED`, `NAV_CONTROLLER_OUTPUT` |
 | Tasks | The divot task queue: generate, run, abort; each leg's prediction and what the vehicle measured; task status; the dock's passive charge. Divots and legs are drawn on the map. See [Task queue](task-queue.md) | the planner (`GET /api/queue`), progress from `MISSION_CURRENT` and `MISSION_ITEM_REACHED` |
 
 The top bar repeats the essentials (armed, mode, battery, GPS, an overall
@@ -96,7 +103,7 @@ What the panels mean:
   shouldn't be: QGC and Mission Planner do them well, and a mistake there can
   make the drone unsafe. Connect QGC on port 5762 next to the planner (see the
   main README). See [D9](../decisions.md#d9-an-in-flight-dashboard-in-the-web-app-qgc-for-setup).
-- **The only commands are Fly survey and Abort (RTL).** There is no takeoff, land,
+- **The only commands are Fly and Abort (RTL)**, plus Run queue in Tasks. There is no takeoff, land,
   change mode, pause or go-to button yet. Adding them is easy over MAVLink,
   but each one is a way to send a wrong command to a real drone, so they
   should come with confirmation and a decision about who is in control (the
