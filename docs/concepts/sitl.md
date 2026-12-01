@@ -191,7 +191,7 @@ ellipsoid. The starting guess for the dock's ground comes from the site
 `dock.ellipsoid_m`). Once tiles load, we measure the mesh's ground under the
 dock (the first time within 1 km of the guess, later within 80 m, so a roof
 can't move it) and shift the mesh so that point is at 0 m, which is where
-the mission's altitudes start. Before 2026-12-02 the guess was a constant
+the mission's altitudes start. Until 2026-12-01 the guess was a constant
 for the golf course, about 200 m too low for the field, so the mesh sat
 above the camera and the 3D view showed nothing. Elsewhere on the site the ground can
 be above or below the dock, so the drone's height over the local ground
