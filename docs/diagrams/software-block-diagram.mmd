@@ -1,0 +1,82 @@
+flowchart TB
+  OP(["Operator"])
+
+  subgraph FE["Web app · browser (Vite + TypeScript)"]
+    direction LR
+    MAP["Map + 3D view<br/>pick area, suspects by probability"]
+    PLANP["Plan panel<br/>stages, tool rack, sim clock,<br/>Fly / Skip"]
+    CHAT["Agent chat<br/>type 'go' to fly an offered plan"]
+    DASH["Flight dashboard<br/>telemetry, HUD, vitals"]
+  end
+
+  subgraph BE["Planner backend · ground PC (Python, FastAPI)"]
+    API["REST /api/* + WebSocket /ws/telemetry"]
+    AGENT["Claude agent · tool-use loop<br/>select_area · plan_scan · preview_path ·<br/>plan_confirm · start_flight · skip_stage · get_tasks"]
+      PLAN["Coverage planner<br/>grid selection, sweep path"]
+      STAGES["Survey stages<br/>sweep · re-sweep · mag · GPR · map"]
+      QUEUE["Task queue<br/>suspects, probability"]
+      FUSE["Sensor rack + fusion<br/>tool swap, Bayes update"]
+      ENERGY["Energy + charge planner<br/>one-battery legs, charge stops"]
+    VL{{"VehicleLink<br/>one interface: sim or drone"}}
+    MAVD["MAVLink driver (pymavlink)<br/>upload, arm, AUTO, telemetry"]
+  end
+
+  ANTH["Anthropic API (Claude)"]
+
+  subgraph SIMS["Simulation stand-ins · working today"]
+    direction LR
+    SIM["Built-in sim"]
+    SITL["ArduPilot SITL<br/>(Docker)"]
+    STAND["Simulated detections, readings,<br/>clock and dock (swap timer)"]
+  end
+
+  subgraph REAL["Real drone path · hardware being built"]
+    direction LR
+    subgraph GPC["Ground PC"]
+      direction TB
+      VRX["wfb-ng VRX<br/>USB Wi-Fi adapter"]
+      DET["RGB object detector<br/>on the video downlink"]
+      ETX["ELRS transmitter<br/>safety pilot"]
+    end
+    subgraph DRONE["Drone"]
+      direction TB
+      VTX["Wyvern Link VTX<br/>+ downward RGB camera"]
+      FC["H743 V2 FC<br/>ArduPilot Copter"]
+      WIO["Wio Lite AI<br/>module interface MCU"]
+      SNS["Swappable sensor<br/>thermal · mag · GPR"]
+      ERX["ELRS receiver"]
+    end
+  end
+
+  OP --> FE
+  FE <-- "HTTP JSON + live telemetry" --> API
+  API --> AGENT
+  AGENT <-- "HTTPS" --> ANTH
+  API -- "button presses" --> STAGES
+  AGENT -- "tool calls" --> PLAN & STAGES
+  STAGES --> QUEUE --> FUSE
+  QUEUE --> ENERGY
+  PLAN -- "sweep" --> VL
+  ENERGY -- "confirm legs" --> VL
+  VL --> MAVD
+  VL --> SIM
+  MAVD <-- "MAVLink TCP 5760" --> SITL
+  STAND -. "stand-in data" .-> QUEUE
+  MAVD <-. "MAVLink UDP (planned)" .-> VRX
+  VRX <-. "5.8 GHz wfb-ng:<br/>MAVLink + video" .-> VTX
+  VRX -. "RTP video" .-> DET
+  DET -. "suspects" .-> QUEUE
+  VTX <-. "UART7 MAVLink2" .-> FC
+  FC <-. "UART4 MAVLink2" .-> WIO
+  WIO <-. "SPI / I2C" .-> SNS
+  ETX -. "2.4 GHz CRSF" .-> ERX
+  ERX -. "UART1" .-> FC
+
+  classDef built fill:#EAF1FD,stroke:#2F6FDB,color:#111827
+  classDef agent fill:#F3ECFF,stroke:#7C3AED,color:#111827
+  classDef sim fill:#FFF5E3,stroke:#D98A00,stroke-dasharray:5 3,color:#111827
+  classDef hw fill:#EAF6EE,stroke:#2E8B57,color:#111827
+  class MAP,PLANP,CHAT,DASH,API,PLAN,STAGES,QUEUE,FUSE,ENERGY,VL,MAVD built
+  class AGENT,ANTH agent
+  class SIM,SITL,STAND sim
+  class VRX,DET,ETX,VTX,FC,WIO,SNS,ERX hw

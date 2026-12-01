@@ -305,6 +305,8 @@ same MAVLink code that flies SITL today is meant to fly the real drone over
 the wfb-ng link; only the connection string changes. Dotted blocks are
 proposed and not in the code yet; the follow-up list is in
 [D13](decisions.md#d13-pivot-to-an-autonomous-survey-platform-with-mine-survey-as-the-demo).
+For the presentation version of this diagram and the mission flowchart, see
+[Software block diagram and mission flow](software-diagrams.md).
 
 ```mermaid
 flowchart LR

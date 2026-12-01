@@ -1,0 +1,39 @@
+flowchart TD
+  A(["Pick the area<br/>on the map, or ask the agent"]) --> B["Agent plans the sweep<br/>coverage path, time, battery check"]
+  B --> C[/"You approve:<br/>press Fly, or type 'go'"/]
+  C --> D["Sweep: RGB + thermal<br/>thermal mounted on the dock if needed;<br/>each object seen becomes a suspect, p = 0.5"]
+  D --> E["Auto-summary<br/>agent reports and offers the next stage"]
+  E --> F{"Next stage?<br/>skipped stages passed over"}
+  F -- "magnetometer, then GPR" --> G{"Suspects only<br/>or full path?"}
+  G -- "full path" --> GX["Estimate only: km + batteries<br/>needs area splitting, not built yet"]
+  G -- "suspects only" --> H[/"You approve:<br/>Fly, or 'go'"/]
+  H --> I["Staged tool swap on the dock<br/>set down the mounted sensor, pick up the next<br/>(90 s, simulated)"]
+  I --> J["Fly a one-battery leg<br/>low pass over each suspect;<br/>reading updates p (Bayes)"]
+  J --> K{"Suspects left<br/>to read?"}
+  K -- "yes" --> L["Land on the dock, charge;<br/>leftovers re-planned"]
+  L --> J
+  K -- "no" --> E
+  F -- "all stages done or skipped" --> M(["Hand off the probability map<br/>likely ≥ 0.7 · unclear · unlikely ≤ 0.3<br/>nothing found is never 'cleared'"])
+
+  subgraph EV["Event: simulated time of day (60x, Dawn / Noon / Dusk jumps)"]
+    T1["Simulated clock"] --> T2{"Good thermal window opens?<br/>05:30–09:30 or 17:00–21:00"}
+    T2 -- "yes" --> T3{"Re-sweep due?<br/>sweep done, not skipped, nothing flying"}
+    T3 -- "yes" --> T4["Agent prompts the re-sweep<br/>once per window"]
+    T4 --> T5["Thermal re-sweep after your Fly or 'go'<br/>thermal reading per suspect (Bayes)"]
+  end
+  T5 --> E
+
+  classDef you fill:#FFFFFF,stroke:#111827,stroke-width:2px,color:#111827
+  classDef agent fill:#F3ECFF,stroke:#7C3AED,color:#111827
+  classDef fly fill:#EAF1FD,stroke:#2F6FDB,color:#111827
+  classDef dock fill:#EAF6EE,stroke:#2E8B57,color:#111827
+  classDef sim fill:#FFF5E3,stroke:#D98A00,stroke-dasharray:5 3,color:#111827
+  classDef note fill:#F8FAFC,stroke:#94A3B8,stroke-dasharray:4 4,color:#111827
+  classDef endn fill:#1F2937,stroke:#1F2937,color:#FFFFFF
+  class A,C,H you
+  class B,E,T4 agent
+  class D,J,T5 fly
+  class I,L dock
+  class T1 sim
+  class GX note
+  class M endn
