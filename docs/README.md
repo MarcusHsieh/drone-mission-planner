@@ -17,6 +17,8 @@ have what you need:
 
 | Page | What it covers |
 | --- | --- |
+| [System overview](system-overview.md) | The simplified block diagram: what each part of the system does and how a job runs, with no technical detail |
+| [System block diagram](system-block-diagram.md) | The technical block diagram: flight-controller ports and protocols, power distribution, the ground link, the planner's software blocks, and open hardware decisions |
 | [Coordinate frame and grid](concepts/coordinate-frame-and-grid.md) | The dock-centered local frame, the 3 m cell grid, and how cells become groups |
 | [Coverage path planning](concepts/coverage-planning.md) | Pass spacing, boustrophedon decomposition, sweep angle search, and tour ordering |
 | [Course data](concepts/course-data.md) | The OpenStreetMap snapshot and how fairways, greens and tees are matched to holes |
@@ -62,6 +64,10 @@ For setup, running the app and the demo script, see the [main README](../README.
 | **Reserve** | The share of the pack a leg must still have when it lands, by the model. |
 | **Placed divot** | A divot the user puts on the map in simulation: the ground truth a scan has to find. Hidden from the planner and the agent. |
 | **Scan run** | A coverage flight with the (simulated) camera on; divots it finds become pending tasks. |
+| **FC** | Flight controller: the board that runs ArduPilot on the drone (a Sequre H743 V2). |
+| **ELRS** | ExpressLRS, the 2.4 GHz radio between the safety pilot's handheld transmitter and the drone. |
+| **VTX / VRX** | Video transmitter on the drone (the Wyvern Link) and the ground receiver. Here the same 5.8 GHz link also carries MAVLink both ways. |
+| **BEC** | A voltage regulator that powers electronics from the pack (5 V, 10 V). |
 | **Vehicle link** | The code that flies one leg and reports progress: the built-in sim, or ArduPilot over MAVLink (SITL now, a real Pixhawk later). |
 
 ## Keeping these docs current
@@ -92,6 +98,7 @@ assistants alike.
 | `backend/app/mavlink_mission.py`, `backend/app/sitl_drone.py`, `backend/tools/fly_sitl.py`, `sitl/`, `.github/workflows/ci.yml`, SITL settings in `config.py` | [ArduPilot SITL and MAVLink missions](concepts/sitl.md) |
 | `frontend/src/layout.ts`, `panels.ts`, `hud.ts`, panel contents in `frontend/index.html`, `backend/app/vitals.py`, telemetry fields in `sim.py` or `sitl_drone.py` | [Flight dashboard](concepts/dashboard.md) |
 | `backend/app/tasks.py`, `energy.py`, `charge_plan.py`, `vehicle.py`, `task_queue.py`, `start_leg`/`leg_progress`/`recharge` in `sim.py` or `sitl_drone.py`, `build_leg_mission`, `backend/app/scan.py`, `backend/tools/fly_queue.py`, `frontend/src/tasks.ts` | [Task queue, legs and charge stops](concepts/task-queue.md) |
+| Hardware: a flight-controller port, a device, a radio link, a power rail, the dock; or a new backend module or external service | [System block diagram](system-block-diagram.md), and the [system overview](system-overview.md) if a reader-facing part changes |
 | A new concept with no page yet (for example sorties, charging, SITL) | A new page in `concepts/` with the same three sections, linked from the table above |
 | A choice between real alternatives that someone would ask about later | A new entry in [decisions](decisions.md) (add new entries, never rewrite old ones) |
 | New terms | The glossary above |
