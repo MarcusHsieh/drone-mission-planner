@@ -1,7 +1,7 @@
 import maplibregl, { GeoJSONSource, LngLatBoundsLike, Map as MLMap } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./style.css";
-import { api, AgentReply, SiteInfo, Group, MissionState, Telemetry } from "./api";
+import { api, AgentReply, FlightEvent, SiteInfo, Group, MissionState, Telemetry } from "./api";
 import { LocalFrame } from "./geo";
 import { Flight3D } from "./view3d";
 import { Dashboard } from "./layout";
@@ -469,13 +469,18 @@ function showReply(el: HTMLElement, r: AgentReply) {
 
 // When a sweep or confirm run ends, the agent reports it and offers the next
 // step on its own. The backend reports each flight once (409 for other tabs).
-async function reportFlight(kind: "sweep_done" | "confirm_done") {
+const REPORTING: Record<FlightEvent, string> = {
+  sweep_done: "Sweep finished. Summarizing…",
+  confirm_done: "Confirm run ended. Summarizing…",
+  thermal_window: "A good thermal window just opened…",
+};
+async function reportFlight(kind: FlightEvent) {
   if (!site.agent.configured) return;
-  const pending = addChat("agent", `<span class="typing">${kind === "sweep_done" ? "Sweep finished. Summarizing…" : "Confirm run ended. Summarizing…"}</span>`);
+  const pending = addChat("agent", `<span class="typing">${REPORTING[kind]}</span>`);
   try {
     showReply(pending, await api.agentEvent(kind));
   } catch (e) {
-    if ((e as Error).message.includes("409") || /already reported|no finished/i.test((e as Error).message)) pending.remove();
+    if ((e as Error).message.includes("409") || /already reported|no finished|no re-sweep|done or skipped/i.test((e as Error).message)) pending.remove();
     else {
       pending.className = "msg error";
       pending.textContent = (e as Error).message;
@@ -505,7 +510,7 @@ async function sendChat(text: string) {
 
 function setupChat() {
   document.addEventListener("task-buttons", syncFlyOffer);
-  window.addEventListener("flight-ended", (e) => reportFlight((e as CustomEvent<"sweep_done" | "confirm_done">).detail));
+  window.addEventListener("flight-ended", (e) => reportFlight((e as CustomEvent<FlightEvent>).detail));
   $("#chat-form").addEventListener("submit", (e) => {
     e.preventDefault();
     sendChat($<HTMLInputElement>("#chat-input").value);

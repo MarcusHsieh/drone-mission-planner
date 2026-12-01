@@ -23,7 +23,7 @@ export const STATUS_COLOR: Record<TaskStatus, string> = {
 export const P_COLOR = { likely: "#ef4444", unclear: "#f59e0b", unlikely: "#94a3b8" };
 export const pBand = (p: number) => (p >= 0.7 ? "likely" : p <= 0.3 ? "unlikely" : "unclear");
 const taskColor = (t: QueueTask) => (t.readings.length && t.status !== "active" ? P_COLOR[pBand(t.p_mine)] : STATUS_COLOR[t.status]);
-const SENSOR_SHORT: Record<string, string> = { rgb: "RGB", thermal: "Thermal", magnetometer: "Magnetometer", gpr: "GPR" };
+const SENSOR_SHORT: Record<string, string> = { rgb: "RGB", thermal: "Thermal", thermal_read: "Thermal (re-sweep)", magnetometer: "Magnetometer", gpr: "GPR" };
 export const sensorName = (id: string) => SENSOR_SHORT[id] ?? id;
 export const fmtFullPath = (f: FullPath) =>
   `${(f.length_m / 1000).toFixed(1)} km, about ${fmtMin(f.time_s)}, ${f.batteries} batteries`;
@@ -166,15 +166,24 @@ function showTask(t: QueueTask) {
 }
 
 let lastDock = "";
+let promptedWindow = -1;
 function render(s: QueueState) {
   // A sweep or confirm run that was running in the last snapshot and isn't now has ended:
   // main.ts asks the agent to report it.
   if (q && q.field.scanning && !s.field.scanning) window.dispatchEvent(new CustomEvent("flight-ended", { detail: "sweep_done" }));
   if (q && q.running && !s.running && s.runs > 0) window.dispatchEvent(new CustomEvent("flight-ended", { detail: "confirm_done" }));
+  // A good thermal window opened with the re-sweep still to do: the agent offers it (the backend
+  // checks the rest and prompts once per window, also for the tabs that didn't see it open).
+  const rs = s.stages.find((st) => st.id === "resweep");
+  if (rs?.status === "next" && !s.running && !s.field.scanning && s.field.clock.windows_opened !== promptedWindow) {
+    promptedWindow = s.field.clock.windows_opened;
+    window.dispatchEvent(new CustomEvent("flight-ended", { detail: "thermal_window" }));
+  }
   q = s;
   window.dispatchEvent(new Event("queue-state"));
   // The dock charges on its own, without bumping the queue's version: redraw the panel for it.
-  const dock = JSON.stringify([s.charge, s.field.scanning, s.field.waiting_for_charge, s.message, s.rack]);
+  const c = s.field.clock;
+  const dock = JSON.stringify([s.charge, s.field.scanning, s.field.waiting_for_charge, s.message, s.rack, c.time, c.thermal, s.stages.map((st) => st.status)]);
   if (s.version === lastVersion) {
     if (dock !== lastDock) {
       lastDock = dock;
@@ -241,7 +250,21 @@ function drawMap(s: QueueState) {
 }
 
 // ---------------------------------------------------------------- the survey plan (Plan panel)
-const STAGE_MARK: Record<Stage["status"], string> = { done: "✓", running: "●", next: "→", later: "○" };
+const STAGE_MARK: Record<Stage["status"], string> = { done: "✓", running: "●", next: "→", later: "○", waiting: "◷", skipped: "–" };
+const SKIPPABLE = new Set(["resweep", "magnetometer", "gpr"]);
+const THERMAL_COLOR = { good: "#4ade80", fair: "#f59e0b", poor: "#f87171" };
+// Jump the simulated clock: start of the morning window, midday, start of the evening window.
+const CLOCK_JUMPS: [string, number][] = [["Dawn", 5.5], ["Noon", 12.5], ["Dusk", 17]];
+
+function clockRow(s: QueueState): string {
+  const c = s.field.clock;
+  const jumps = CLOCK_JUMPS.map(([label, h]) => `<button class="small ghost" data-clock="${h}" title="Jump the simulated clock to ${String(Math.floor(h)).padStart(2, "0")}:${h % 1 ? "30" : "00"}">${label}</button>`).join("");
+  return `<div class="sim-clock" title="${esc(c.why)}. The clock runs ${c.speedup}x real time.">
+    <span class="clock-time">Day ${c.day} · ${c.time}</span>
+    <span class="chip" style="color:${THERMAL_COLOR[c.thermal]};border-color:${THERMAL_COLOR[c.thermal]}">thermal ${c.thermal}</span>
+    <span class="row clock-jumps">${jumps}</span>
+  </div>`;
+}
 
 function drawStages(s: QueueState) {
   const rack = s.rack;
@@ -258,11 +281,15 @@ function drawStages(s: QueueState) {
       let actions = "";
       if (st.id === "sweep" && st.status !== "running") {
         actions = `<button class="small ${st.status === "done" ? "ghost" : ""}" data-stage-fly="sweep" ${busy ? "disabled" : ""}>${st.status === "done" ? "Sweep again" : "Fly sweep"}</button>`;
-      } else if ((st.id === "magnetometer" || st.id === "gpr") && st.status !== "running" && st.status !== "done") {
+      } else if (st.id === "resweep" && st.status === "next") {
+        actions = `<button class="small" data-stage-fly="sweep" ${busy ? "disabled" : ""}>Fly re-sweep</button>`;
+      } else if ((st.id === "magnetometer" || st.id === "gpr") && !["running", "done", "skipped"].includes(st.status)) {
         const fp = st.full_path!;
         actions = `<button class="small" data-stage-fly="${st.id}" ${busy || !st.todo ? "disabled" : ""}>Fly on ${st.todo ?? 0} suspects</button>
           <button class="small ghost" disabled title="Covering ${esc(fp.where)} with a ${st.id === "gpr" ? "0.5" : "1"} m strip. Needs splitting the area into one-battery pieces, which isn't built yet.">Full path: ${fmtFullPath(fp)}</button>`;
       }
+      if (SKIPPABLE.has(st.id) && st.status !== "running" && st.status !== "done")
+        actions += `<button class="small ghost" data-stage-skip="${st.id}" data-skip="${st.status === "skipped" ? "0" : "1"}">${st.status === "skipped" ? "Unskip" : "Skip"}</button>`;
       const bands = st.bands
         ? `<div class="p-bands"><span style="color:${P_COLOR.likely}">● ${st.bands.likely} likely</span><span style="color:${P_COLOR.unclear}">● ${st.bands.unclear} unclear</span><span style="color:${P_COLOR.unlikely}">● ${st.bands.unlikely} unlikely</span></div>`
         : "";
@@ -273,7 +300,13 @@ function drawStages(s: QueueState) {
       </li>`;
     })
     .join("");
-  $("#plan-stages").innerHTML = `<div class="tool-rack">${tools}</div><ol class="stages">${rows}</ol>`;
+  $("#plan-stages").innerHTML = `${clockRow(s)}<div class="tool-rack">${tools}</div><ol class="stages">${rows}</ol>`;
+  $("#plan-stages").querySelectorAll<HTMLButtonElement>("[data-clock]").forEach((b) =>
+    b.addEventListener("click", () => act(() => api.setClock({ hour: Number(b.dataset.clock) }))),
+  );
+  $("#plan-stages").querySelectorAll<HTMLButtonElement>("[data-stage-skip]").forEach((b) =>
+    b.addEventListener("click", () => act(() => api.skipStage(b.dataset.stageSkip!, b.dataset.skip === "1"))),
+  );
   $("#plan-stages").querySelectorAll<HTMLButtonElement>("[data-stage-fly]").forEach((b) =>
     b.addEventListener("click", () => {
       const id = b.dataset.stageFly!;

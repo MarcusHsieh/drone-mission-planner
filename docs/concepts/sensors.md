@@ -4,16 +4,23 @@
 
 The drone carries the downward RGB camera all the time and **one** swappable
 sensor. The dock holds the others. The Plan panel shows all four, which one
-is mounted, and the plan as four stages:
+is mounted, the simulated time of day, and the plan as five stages:
 
 1. **Sweep with RGB + thermal** over the selected area. Every object the sweep
    passes over becomes a suspect. In the simulation mines and clutter look the
-   same from the air, so both become suspects.
-2. **Magnetometer on the suspects.** The drone swaps thermal for the
+   same from the air, so both become suspects. The sweep never misses an
+   object under the camera (`SWEEP_MISSES=0`, kept off for the demo).
+2. **Thermal re-sweep at dawn or dusk.** The same sweep again in a good
+   thermal window. It gives each suspect a thermal reading (`thermal_read`:
+   `tp` 0.8, `fp` 0.4), which moves its probability. The stage shows
+   "waiting" with the next window's time until one opens. When it opens, the
+   agent offers the re-sweep on its own (see [Agent](agent.md)). A first
+   sweep flown in a good window already counts as the re-sweep.
+3. **Magnetometer on the suspects.** The drone swaps thermal for the
    magnetometer on the dock, then visits each suspect in legs with charge
    stops (the [task queue](task-queue.md)).
-3. **GPR on the suspects.** The drone swaps again and does a second visit.
-4. **Hand off the probability map.** Each suspect shows its probability:
+4. **GPR on the suspects.** The drone swaps again and does a second visit.
+5. **Hand off the probability map.** Each suspect shows its probability:
    likely (70% or more, red), unclear (amber), unlikely (30% or less, grey).
    An area with nothing found is "surveyed, nothing found", never "cleared".
 
@@ -24,6 +31,16 @@ for the magnetometer, and 11.4 km and 42 batteries for GPR, by the
 placeholder energy model. Full-path runs only have an estimate for now. They
 need the area split into one-battery pieces, which isn't built.
 
+Stages 2 to 4 have a **Skip** button (and the agent has `skip_stage`), for a
+short demo. The map is done when every stage is done or skipped.
+
+**The clock.** `simclock.py` runs a simulated time of day, 60 times faster
+than real time (`CLOCK_SPEEDUP`), starting at 12:30 (`CLOCK_START_HOUR`), in
+the midday thermal slump. Thermal is good from 05:30 to 09:30 and 17:00 to
+21:00, poor from 11:00 to 16:00, and fair otherwise, following the flight
+times in Butt et al. 2024. The Plan panel's Dawn, Noon and Dusk buttons jump
+the clock (`POST /api/clock`).
+
 After each stage the agent reports what happened and offers the next stage.
 It puts the choices on buttons under its reply. You can press a button, use
 the Plan panel, or type "go" (see [Agent](agent.md)).
@@ -31,7 +48,8 @@ the Plan panel, or type "go" (see [Agent](agent.md)).
 | Code | What it does |
 | --- | --- |
 | `backend/app/sensors.py` | The four sensors, the dock's rack (`SensorRack.mount` does the simulated swap), the Bayes update, mock readings, full-path estimates |
-| `backend/app/stages.py` | The four stages with status, swap, suspects left to read and the full-path estimate. `GET /api/queue` returns them as `stages` |
+| `backend/app/simclock.py` | The simulated time of day and its thermal windows |
+| `backend/app/stages.py` | The five stages with status, swap, suspects left to read and the full-path estimate. `GET /api/queue` returns them as `stages` |
 | `backend/app/task_queue.py` | `start(sensor)` and `set_sensor`: a confirm run with one sensor, one reading per suspect per sensor |
 | `backend/app/scan.py` | Placed objects carry their ground truth (`mine_metal`, `mine_plastic`, `clutter_metal`, `clutter_other`). Scatter adds 0.4 pieces of clutter per mine |
 | `frontend/src/tasks.ts` | The Plan panel's tool rack and stages, and marker colors by probability |
@@ -72,8 +90,8 @@ wide-area sweep and adds two different point sensors on each suspect.
   batteries, while visiting 10 to 50 suspects takes one or two legs.
 - **Sweep with RGB + thermal.** The camera is always on board, so thermal is
   the swappable sensor on the sweep. A second thermal sweep at another time
-  of day is cheaper than re-flying the area with point sensors. It isn't a
-  stage yet.
+  of day is cheaper than re-flying the area with point sensors, so it is
+  stage 2.
 - **Probabilities use Bayes in odds form.** Each sensor has a true positive
   rate and a false positive rate (`tp`, `fp` in `sensors.py`). The planner
   knows only those two numbers, not what an object is. The simulation draws
@@ -89,7 +107,8 @@ wide-area sweep and adds two different point sensors on each suspect.
   So a magnetometer hit barely moves the probability, and GPR does most of
   the work.
 - **The sweep finds everything under the camera, mines and clutter alike.**
-  There is still no miss model for the sweep. Readings from the magnetometer
+  A miss model exists (`SWEEP_MISSES=1`: RGB by object type, thermal by time
+  of day) but is off, because misses made the demo hard to follow. Readings from the magnetometer
   and GPR are simulated, and the Plan panel marks them "sim".
 - **The swap is simulated.** The mounted sensor changes after
   `SENSOR_SWAP_S` (90 s, scaled by `SIM_SPEEDUP`) on the dock. There is no

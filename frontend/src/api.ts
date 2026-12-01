@@ -189,10 +189,10 @@ export interface FullPath {
 }
 
 export interface Stage {
-  id: "sweep" | "magnetometer" | "gpr" | "map";
+  id: "sweep" | "resweep" | "magnetometer" | "gpr" | "map";
   title: string;
   sensors: string[];
-  status: "done" | "running" | "next" | "later";
+  status: "done" | "running" | "next" | "later" | "waiting" | "skipped";
   swap_from?: string | null;
   suspects?: number;
   todo?: number;
@@ -200,6 +200,22 @@ export interface Stage {
   detail: string;
   full_path?: FullPath;
   bands?: { likely: number; unclear: number; unlikely: number };
+  /** resweep: the thermal window now and the next one. */
+  window?: { open: boolean; ends: string; next: string | null };
+}
+
+/** The simulated time of day (backend simclock.py). */
+export interface SimClock {
+  day: number;
+  time: string;
+  hour: number;
+  speedup: number;
+  thermal: "good" | "fair" | "poor";
+  thermal_p: number;
+  why: string;
+  window_ends: string;
+  next_good: string | null;
+  windows_opened: number;
 }
 
 export interface QueueLeg {
@@ -227,6 +243,8 @@ export interface QueueState {
   sensor: string;
   rack: { mounted: string; swapping_to: string | null; swap_s: number; sensors: SensorInfo[] };
   stages: Stage[];
+  /** Plan stages the user skipped. */
+  skipped: string[];
   message: string;
   counts: Record<TaskStatus, number>;
   tasks: QueueTask[];
@@ -272,6 +290,7 @@ export interface DivotField {
   not_found: number;
   mean_error_m: number | null;
   camera: { footprint_m: number; pos_err_m: number };
+  clock: SimClock;
 }
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -293,6 +312,8 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   return r.json() as Promise<T>;
 }
 
+export type FlightEvent = "sweep_done" | "confirm_done" | "thermal_window";
+
 export const api = {
   site: () => req<SiteInfo>("GET", "/api/site"),
   state: () => req<MissionState>("GET", "/api/state"),
@@ -301,7 +322,7 @@ export const api = {
   preview: () => req<MissionState>("POST", "/api/preview", {}),
   chat: (message: string) => req<AgentReply>("POST", "/api/agent", { message }),
   /** A sweep or confirm run ended: the agent reports it (once per flight; 409 if already reported). */
-  agentEvent: (kind: "sweep_done" | "confirm_done") => req<AgentReply>("POST", "/api/agent/event", { kind }),
+  agentEvent: (kind: FlightEvent) => req<AgentReply>("POST", "/api/agent/event", { kind }),
   chatReset: () => req<{ ok: boolean }>("POST", "/api/agent/reset"),
   w3w: (i: number, j: number) =>
     req<{ words: string | null; error?: string; lat: number; lon: number; cached?: boolean }>("GET", `/api/w3w?i=${i}&j=${j}`),
@@ -310,6 +331,8 @@ export const api = {
   abort: () => req<{ ok: boolean }>("POST", "/api/abort"),
   messages: () => req<{ messages: LogMessage[] }>("GET", "/api/messages"),
   queue: () => req<QueueState>("GET", "/api/queue"),
+  setClock: (body: { hour?: number; speedup?: number }) => req<QueueState>("POST", "/api/clock", body),
+  skipStage: (stage: string, skip: boolean) => req<QueueState>("POST", "/api/stages/skip", { stage, skip }),
   divots: (count: number, areas: number[] | null, seed: number | null) =>
     req<QueueState>("POST", "/api/queue/divots", { count, areas, seed }),
   queueRun: (sensor?: string) => req<QueueState>("POST", "/api/queue/run", sensor ? { sensor } : {}),

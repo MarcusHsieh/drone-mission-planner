@@ -60,6 +60,7 @@ class TaskQueue:
         self._next_id = 1
         self.runs = 0  # queue runs started, so the app can tell when a new one has finished
         self.rack = SensorRack(log=self._log)
+        self.skipped: set[str] = set()  # plan stages the user chose to skip (stages.SKIPPABLE)
         self.sensor = CONFIRM_ORDER[0]  # the confirm sensor of the current or last run
         # Simulation only: what each task really is (from the placed object a sweep
         # found, or drawn when tasks are generated). Used to draw mock readings;
@@ -168,7 +169,7 @@ class TaskQueue:
         """The first confirm sensor in the plan's order that still has suspects to read."""
         if not self.tasks:
             return None
-        return next((s for s in CONFIRM_ORDER if self.todo(s)), None)
+        return next((s for s in CONFIRM_ORDER if s not in self.skipped and self.todo(s)), None)
 
     def start(self, sensor: str | None = None) -> None:
         if self.running:
@@ -319,6 +320,23 @@ class TaskQueue:
         if changed:
             self._changed()
 
+    def thermal_readings(self, task_ids: list[str]) -> int:
+        """A sweep in a good thermal window read these suspects (once each)."""
+        s = SENSORS["thermal_read"]
+        n = 0
+        for tid in task_ids:
+            t = self.tasks[tid]
+            if any(r["sensor"] == s.id for r in t.readings):
+                continue
+            positive = simulate_reading(s, self.truth.get(t.id), self._rng)
+            t.p_mine = update(t.p_mine, s, positive)
+            t.readings.append({"sensor": s.id, "positive": positive, "p_after": round(t.p_mine, 3)})
+            n += 1
+        if n:
+            self._log(f"Thermal re-sweep: {n} suspect(s) read with good thermal contrast")
+            self._changed()
+        return n
+
     def _read(self, t: Task) -> None:
         """The mounted confirm sensor's reading at this suspect (a mock-up in this build)."""
         s = SENSORS[self.sensor]
@@ -363,6 +381,7 @@ class TaskQueue:
             "legs": legs,
             "runs": self.runs,
             "sensor": self.sensor,
+            "skipped": sorted(self.skipped),
             "rack": self.rack.snapshot(),
             "remaining": {
                 "legs": len(remaining),

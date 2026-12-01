@@ -121,6 +121,23 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "skip_stage",
+        "description": (
+            "Skip a stage of the survey plan, or bring a skipped one back (skip=false), when the user asks (for example to keep "
+            "a demo short). Stages: resweep (the dawn/dusk thermal re-sweep), magnetometer, gpr. The sweep and the map can't be "
+            "skipped. Returns the plan's stages."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "stage": {"type": "string", "enum": ["resweep", "magnetometer", "gpr"]},
+                "skip": {"type": "boolean"},
+            },
+            "required": ["stage"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "preview_path",
         "description": "Plan coverage passes over groups (split around concave corners and gaps, best sweep angle) and return length and estimated flight time. Omit group_ids to preview every group.",
         "input_schema": {
@@ -155,9 +172,11 @@ How to work:
 
 The survey plan (the Plan panel), for surface-laid mine survey; the drone only detects and maps, it never touches anything:
 1. Sweep the area with the RGB camera (always on board) and the thermal camera. Every object it passes over becomes a suspect; mines and clutter look alike.
-2. Magnetometer on the suspects (swap on the dock first): fast, but it only sees ferrous metal, misses plastic mines and lights up on scrap.
-3. GPR on the suspects (swap again): sees plastic and metal, slower, false alarms from rocks and roots.
-4. Hand off the probability map. Each reading raises or lowers a suspect's probability. Never call an area "cleared": say "surveyed, nothing found".
+2. Thermal re-sweep: fly the same sweep again in a good thermal window (dawn 05:30-09:30 or dusk 17:00-21:00, simulated clock). It gives each suspect it passes over a thermal reading, which moves its probability. Midday is poor (glare, thermal crossover). If the window isn't open, say when it opens and that the magnetometer can fly meanwhile. When a window opens the app tells you; offer the re-sweep by calling preview_path (the same selection) so a Fly button appears.
+3. Magnetometer on the suspects (swap on the dock first): fast, but it only sees ferrous metal, misses plastic mines and lights up on scrap.
+4. GPR on the suspects (swap again): sees plastic and metal, slower, false alarms from rocks and roots.
+5. Hand off the probability map. Each reading raises or lowers a suspect's probability. Never call an area "cleared": say "surveyed, nothing found".
+Stages 2 to 4 can be skipped (skip_stage) when the user asks, for example for a short demo; plan_confirm then picks the next stage that isn't skipped. get_tasks shows the clock, the thermal quality now and the skipped stages.
 The drone carries one swappable sensor at a time; swaps happen on the dock and take about a minute and a half. When offering a confirm stage, give the choice: suspects only (recommended, quote legs and time) or the full path (quote full_path length, time and batteries; say it isn't flyable yet because it needs area splitting). The magnetometer and GPR readings are simulated in this build.
 - The user places hidden targets on the map (simulated surface-laid objects). Their positions are hidden from you and from the planner until a sweep finds them.
 - A sweep (the only kind of coverage flight) flies a coverage path with the camera on. For "sweep the east field", "survey the east field" or "scan the east field" call plan_scan. If it doesn't fit on one battery, say so and offer separate scans (use per_area to group areas that fit). The user presses Fly.
@@ -244,6 +263,8 @@ class Agent:
             if "started" in out:
                 actions.append({"type": "flight_started", "what": out["started"], "sensor": out.get("sensor")})
             return out
+        if name == "skip_stage":
+            return self._skip_stage(args)
         if name == "preview_path":
             ids = args.get("group_ids") or None
             done = self.state.preview(ids)
@@ -332,6 +353,18 @@ class Agent:
             self._offer(actions, "confirm", sensor=sensor, swap_from=stage["swap_from"], suspects=stage["todo"], full_path=stage["full_path"])
         return brief
 
+    def _skip_stage(self, args: dict) -> dict:
+        from .stages import SKIPPABLE, stages
+
+        stage, skip = args.get("stage"), args.get("skip", True)
+        if self.tasks is None or stage not in SKIPPABLE:
+            return {"error": f"Only these stages can be skipped: {', '.join(SKIPPABLE)}."}
+        if skip and self.tasks.running and self.tasks.sensor == stage:
+            return {"error": "That stage is flying. The user can abort it first."}
+        (self.tasks.skipped.add if skip else self.tasks.skipped.discard)(stage)
+        self._offers.discard(("confirm", stage))
+        return {"stages": [{"id": s["id"], "status": s["status"]} for s in stages(self.field, self.tasks, self.state, self.site)]}
+
     def _start_flight(self, args: dict) -> dict:
         import asyncio
 
@@ -390,7 +423,10 @@ class Agent:
 
         out["sensors"] = {"mounted": self.tasks.rack.mounted, "confirm_sensor": self.tasks.sensor, "next_confirm_sensor": self.tasks.next_sensor()}
         out["probabilities"] = bands(self.tasks.tasks.values())
+        out["skipped_stages"] = sorted(self.tasks.skipped)
         if self.field is not None:
+            c = self.field.clock.snapshot()
+            out["clock"] = {k: c[k] for k in ("day", "time", "thermal", "why", "window_ends", "next_good")}
             f = self.field.snapshot()
             # Only what a real drone would know: how many it found. Misses and true
             # positions are the simulation's ground truth, shown to the user, not to you.
@@ -418,8 +454,18 @@ class Agent:
     def flight_report(self, kind: str, facts: dict) -> str:
         """The turn the app sends when a sweep or confirm run ends, so the agent
         reports it and offers the next step without the user asking."""
-        if kind == "sweep_done":
+        if kind == "thermal_window":
+            fs = facts["first_sweep"]
+            what = (f"A good thermal window just opened ({facts['time']}, {facts['why']}; it ends at {facts['window_ends']}). "
+                    f"The first sweep flew at {fs['time']} with {fs['thermal']} thermal and found {fs['found']} suspect(s).")  # fmt: skip
+            nxt = (
+                "Offer the thermal re-sweep: call preview_path for the current selection (same areas as the first sweep) and "
+                "say a sweep now gives each suspect a thermal reading. Mention it can be skipped."
+            )
+        elif kind == "sweep_done":
             what = f"Sweep {facts['index']} {'was aborted' if facts.get('aborted') else 'just finished'}: {facts['found']} new suspect(s) found."
+            if facts.get("thermal_readings"):
+                what += f" It flew in a good thermal window and read {facts['thermal_readings']} suspect(s) with thermal."
             nxt = (
                 "If there are suspects, call plan_confirm (it picks the next sensor) and offer that stage: suspects only "
                 "(recommended: the swap, legs and time) or the full path (its estimate; not flyable yet). If nothing was found, "
@@ -432,6 +478,14 @@ class Agent:
                 "in the plan still has suspects to read, call plan_confirm for it and offer it the same way (with the swap). "
                 "If every sensor is done, say the probability map is ready to hand off."
             )
+        if facts.get("resweep"):
+            nxt += (
+                f" A good thermal window is also open now (until {facts['resweep']['window_ends']}): mention the thermal re-sweep "
+                "as an option alongside (the user can press Sweep again in the Plan panel)."
+            )
+        elif (kind == "sweep_done" and facts.get("clock", {}).get("next_good") and not facts.get("thermal_readings")
+              and self.tasks is not None and "resweep" not in self.tasks.skipped):  # fmt: skip
+            nxt += f" Also say the thermal re-sweep waits for the next good window at {facts['clock']['next_good']}."
         return (
             "[Automatic update from the app, not typed by the user] "
             f"{what} {nxt} Reply in 1 to 3 short sentences. You cannot start a flight; the user presses Fly."

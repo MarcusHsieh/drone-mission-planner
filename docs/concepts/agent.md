@@ -94,6 +94,15 @@ is the other way around. Splitting the work this way means:
   and asks the agent to summarize and offer the next step, usually by calling
   `plan_confirm` so a **Fly confirm run** button appears. Each flight is
   reported once, however many tabs are open.
+- **It offers the thermal re-sweep when a window opens.** The simulated clock
+  (Plan panel: Dawn, Noon, Dusk) opens a good thermal window at 05:30 and
+  17:00. If a sweep is done, the re-sweep isn't done or skipped, and nothing
+  is flying, the browser sends `thermal_window` to the same endpoint and the
+  agent offers a second sweep with `preview_path`. It prompts once per window.
+  A flight report made while the window is open mentions the re-sweep
+  instead, so the agent isn't prompted twice.
+- **`skip_stage`** skips the re-sweep, the magnetometer or GPR (or brings one
+  back) when you ask, for example for a short demo.
 - **The agent only knows what the drone would know.** `get_tasks` gives how
   many suspects sweeps found, never where the hidden targets are or how many
   a sweep missed. That is the simulation's ground truth, shown to the user on the

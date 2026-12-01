@@ -118,6 +118,14 @@ def test_plan_scan_and_repair_tools():
     offer = next(a for a in actions if a["type"] == "offer_fly")
     assert offer["what"] == "confirm" and offer["sensor"] == "magnetometer" and offer["swap_from"] == "thermal"
     assert rep["confirm"]["full_path"]["batteries"] > 1 and rep["confirm"]["full_path"]["supported"] is False
+    # Skipping a stage: plan_confirm moves on to the next sensor; the sweep can't be skipped.
+    out = agent.run_tool("skip_stage", {"stage": "magnetometer"}, [])
+    assert {"id": "magnetometer", "status": "skipped"} in out["stages"] and "magnetometer" in q.skipped
+    assert agent.run_tool("plan_confirm", {}, [])["confirm"]["sensor"] == "gpr"
+    assert "error" in agent.run_tool("skip_stage", {"stage": "sweep"}, [])
+    agent.run_tool("skip_stage", {"stage": "magnetometer", "skip": False}, [])
+    brief = agent.run_tool("get_tasks", {}, [])
+    assert brief["skipped_stages"] == [] and brief["clock"]["thermal"] in ("good", "fair", "poor")
     assert "error" in agent.run_tool("plan_scan", {"areas": [12]}, [])
 
 

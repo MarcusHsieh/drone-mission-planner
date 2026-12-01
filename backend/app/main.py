@@ -29,7 +29,7 @@ from .sim import DroneSim
 from .sitl_drone import SitlDrone
 from .state import MissionState
 from .scan import DivotField
-from .stages import stages
+from .stages import SKIPPABLE, resweep_done, stages
 from .task_queue import TaskQueue
 from .w3w import W3WCache
 
@@ -71,7 +71,8 @@ class Flights:
         route = state.route()
         if not route:
             raise ValueError("Preview a path first.")
-        field.start_scan(route["waypoints"])
+        areas = sorted({a for g in state.snapshot(include_cells=False)["groups"] for a in g["areas"]})
+        field.start_scan(route["waypoints"], areas)
         return {"route_m": round(route["total_m"])}
 
     async def start_confirm(self, sensor: str | None) -> dict:
@@ -161,29 +162,58 @@ async def chat(req: ChatReq) -> dict:
 
 
 class FlightEventReq(BaseModel):
-    kind: Literal["sweep_done", "confirm_done"]
+    kind: Literal["sweep_done", "confirm_done", "thermal_window"]
 
 
 _reported: set[str] = set()
 
 
+def _resweep_window() -> dict | None:
+    """The re-sweep to offer now: a good thermal window is open, a sweep is done,
+    the re-sweep isn't done or skipped, and nothing is flying."""
+    clock = field.clock.snapshot()
+    done = [s for s in field.sweeps if not s["aborted"]]
+    if clock["thermal"] != "good" or not done or field.scanning or tasks.running:
+        return None
+    if "resweep" in tasks.skipped or resweep_done(field):
+        return None
+    first = done[0]
+    return {
+        "key": f"window:{clock['windows_opened']}",
+        "time": clock["time"], "window_ends": clock["window_ends"], "why": clock["why"],
+        "first_sweep": {"time": first["time"], "thermal": first["thermal"], "found": first["found"], "areas": first["areas"]},
+    }  # fmt: skip
+
+
 @app.post("/api/agent/event")
 async def flight_event(req: FlightEventReq) -> dict:
-    """A sweep or confirm run ended: the agent reports it and offers the next step.
+    """A sweep or confirm run ended, or a good thermal window opened: the agent
+    reports it and offers the next step.
 
     The browser calls this when it sees a flight end. The facts come from the
     planner's own state, and each flight is reported once, however many tabs
     are open (later calls get 409).
     """
-    if req.kind == "sweep_done":
+    window = _resweep_window()
+    if req.kind == "thermal_window":
+        if window is None:
+            raise HTTPException(409, "No re-sweep to offer now")
+        key, facts = window["key"], window
+    elif req.kind == "sweep_done":
         ls = field.last_scan
         if field.scanning or not ls:
             raise HTTPException(409, "No finished sweep to report")
-        key, facts = f"sweep:{ls['index']}", ls
+        key, facts = f"sweep:{ls['index']}", {**ls}
     else:
         if tasks.running or not tasks.runs:
             raise HTTPException(409, "No finished confirm run to report")
         key, facts = f"confirm:{tasks.runs}", {"phase": tasks.phase, "message": tasks.message}
+    if req.kind != "thermal_window":
+        # One prompt per window: a flight report made while the window is open offers the re-sweep too.
+        facts["clock"] = field.clock.snapshot()
+        if window is not None and window["key"] not in _reported:
+            facts["resweep"] = window
+            _reported.add(window["key"])
     if key in _reported:
         raise HTTPException(409, "Already reported")
     _reported.add(key)
@@ -207,6 +237,32 @@ async def _agent_turn(text: str, from_user: bool = True) -> dict:
         raise HTTPException(502, "Could not reach the Claude API. Check the network.")
     out["state"] = state.snapshot()
     return out
+
+
+class ClockReq(BaseModel):
+    hour: float | None = Field(default=None, ge=0, lt=24)
+    speedup: float | None = Field(default=None, ge=0, le=3600)
+
+
+@app.post("/api/clock")
+def set_clock(req: ClockReq) -> dict:
+    """Set the simulated time of day (and how fast it runs), e.g. jump to dusk."""
+    field.clock.set(req.hour, req.speedup)
+    return queue_snapshot()
+
+
+class SkipReq(BaseModel):
+    stage: Literal[SKIPPABLE]  # type: ignore[valid-type]
+    skip: bool = True
+
+
+@app.post("/api/stages/skip")
+def skip_stage(req: SkipReq) -> dict:
+    """Skip a stage of the plan (or bring it back), e.g. to keep a demo short."""
+    if tasks.running and tasks.sensor == req.stage:
+        raise HTTPException(409, "That stage is flying. Abort it first.")
+    (tasks.skipped.add if req.skip else tasks.skipped.discard)(req.stage)
+    return queue_snapshot()
 
 
 @app.post("/api/agent/reset")

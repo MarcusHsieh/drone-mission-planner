@@ -482,12 +482,21 @@ See [site data](concepts/site-data.md).
 **Status:** accepted (2026-12-01)
 
 **Decision.**
-- The plan is four stages, shown in the Plan panel with the tools on the
+- The plan is five stages, shown in the Plan panel with the tools on the
   drone and the dock:
   1. Sweep with RGB + thermal.
-  2. Magnetometer on the suspects.
-  3. GPR on the suspects.
-  4. Hand off the probability map.
+  2. Thermal re-sweep in a good thermal window (dawn or dusk on a simulated
+     clock). It reads every suspect with thermal.
+  3. Magnetometer on the suspects.
+  4. GPR on the suspects.
+  5. Hand off the probability map.
+- Stages 2 to 4 can be skipped, from the Plan panel or by asking the agent,
+  to keep a demo short.
+- When a good thermal window opens with the re-sweep still to do, the app
+  prompts the agent once to offer it.
+- The sweep never misses an object under the camera (mj, 2026-12-01: a miss
+  model is more realistic but makes the demo confusing). `SWEEP_MISSES=1`
+  turns on a placeholder miss model.
 - Each confirm stage swaps the sensor on the dock first (simulated) and
   reads every suspect once.
 - A stage's full-path alternative is shown with its estimate. It can't fly

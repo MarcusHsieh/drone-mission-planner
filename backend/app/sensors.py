@@ -73,6 +73,9 @@ SENSORS: dict[str, Sensor] = {
                sees="Anything visible on the surface. Misses what grass, dust or camouflage hides."),
         Sensor("thermal", "Thermal camera", "module", "sweep", False, 15.0, 15.0, 5.0, 0.0, 0.0,
                sees="Objects that heat and cool unlike the soil, plastic too. Best near dawn and dusk; blind at thermal crossover."),
+        Sensor("thermal_read", "Thermal (dawn/dusk re-sweep)", "module", "sweep", True, 15.0, 15.0, 5.0, 0.8, 0.4,
+               p_hit={"mine_metal": 0.8, "mine_plastic": 0.8, "clutter_metal": 0.5, "clutter_other": 0.3},
+               sees="A reading from a sweep in a good thermal window: buried or surface objects that hold heat differently from the soil."),
         Sensor("magnetometer", "Magnetometer", "module", "confirm", True, 1.0, 1.0, 1.0, 0.55, 0.5,
                p_hit={"mine_metal": 0.9, "mine_plastic": 0.1, "clutter_metal": 0.9, "clutter_other": 0.05},
                sees="Ferrous metal within about 1 m. Misses plastic and minimum-metal mines; scrap metal looks the same."),
@@ -140,6 +143,7 @@ class SensorRack:
             "sensors": [
                 {**s.to_json(), "where": "fixed" if s.mount == "fixed" else "drone" if s.id == self.mounted else "dock"}
                 for s in SENSORS.values()
+                if s.id != "thermal_read"
             ],
         }
 
