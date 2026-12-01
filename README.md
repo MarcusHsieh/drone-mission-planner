@@ -1,9 +1,41 @@
-# Drone Mission Planner (M1 demo)
+# Drone Mission Planner
 
-A web app for planning drone survey flights over a golf course. M1 covers the
-front nine of **San Ramon Golf Club** (OSM relation
+An autonomous drone that finds and repairs divots on a golf course and
+recharges itself on a dock between flights, and the mission planner that
+plans and supervises its work. A person picks the areas (on a map or by
+asking the built-in Claude agent) and starts every flight; the drone scans
+for divots, the planner turns them into a repair queue split into
+one-battery legs, and the drone lands on the dock to charge between legs.
+
+The test course is the front nine of **San Ramon Golf Club** (OSM relation
 [3566976](https://www.openstreetmap.org/relation/3566976)), with the dock at
 the hole 1 back tee (37.733897, -121.929056).
+
+## System at a glance
+
+```mermaid
+flowchart LR
+  OP(["Operator"]) --> APP["Mission planner<br/>web app + Claude agent"]
+  APP <-- "MAVLink over 5.8 GHz<br/>(video down)" --> DRONE["10-inch quad<br/>ArduPilot on Sequre H743 V2<br/>divot sensor stack"]
+  PILOT(["Safety pilot"]) -. "ELRS 2.4 GHz override" .-> DRONE
+  DOCK["Charging dock"] == "charges between legs" ==> DRONE
+  APP <-. "today: MAVLink TCP" .-> SITL["ArduPilot SITL<br/>or built-in sim"]
+```
+
+- [System overview](docs/system-overview.md): the simplified block diagram,
+  for readers who don't need port names (stakeholders, judges, new teammates).
+- [System block diagram](docs/system-block-diagram.md): the technical one,
+  with every flight-controller port, protocol, power rail and the planner's
+  software blocks, plus the open hardware decisions.
+
+**Status (2026-12-01):** the planner, agent, scan, repair queue and charge
+stops run end to end on the built-in sim and on ArduPilot SITL. The airframe
+(Sequre BKLI10 kit, Sequre H743 V2 flight controller, Wyvern Link OpenIPC
+video and telemetry link, 6S pack) is being built and has not flown the
+planner yet. Precision landing on the dock and the repair payload are still
+open.
+
+## The planner
 
 What it does:
 
@@ -218,9 +250,10 @@ image is kept in the GitHub Actions cache, so it only recompiles when
 Pass spacing assumes 15 m altitude, an 80 degree camera field of view and 70%
 sidelap (about 7.6 m between passes), flown at 5 m/s with 3 s per turn. The
 simulated battery follows the task queue's energy model: a 4S 5000 mAh
-pack drawing a fixed, uncalibrated current per flight phase. All of these are
-placeholders until the camera is chosen and the airframe's battery use is
-measured.
+pack drawing a fixed, uncalibrated current per flight phase. The real
+airframe uses a 6S pack, so the energy model has to be recalibrated from a
+logged hover. All of these are placeholders until the camera is chosen and
+the airframe's battery use is measured.
 
 ## Course data
 
@@ -264,14 +297,17 @@ Run the tests with `cd backend && uv run pytest`.
 
 ## Docs
 
-Concept explanations (the grid, coverage path planning and boustrophedon
-decomposition, course data, the agent) and a design decision log are in
+The system block diagrams ([overview](docs/system-overview.md),
+[technical](docs/system-block-diagram.md)), concept explanations (the grid,
+coverage path planning and boustrophedon decomposition, course data, the
+agent, SITL, the task queue) and a design decision log are in
 [`docs/`](docs/README.md).
 
-## Not in M1
+## Not done yet
 
 Brush selection, the agent's `select_box` tool, charge stops for survey
-routes (the task queue has them; the Fly button doesn't), precision landing
-and real charging on the dock, saved missions, and Docker for the planner
-itself. These are planned
-for M2 and M3.
+routes (the task queue has them; the Fly button doesn't), saved missions, and
+Docker for the planner itself. On the hardware side: flying the planner on
+the real drone over the Wyvern Link, precision landing and real charging on
+the dock, and the repair payload. See
+[Open items](docs/system-block-diagram.md#open-items).
