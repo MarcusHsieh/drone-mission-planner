@@ -2,12 +2,12 @@
 # Start ArduCopter SITL at the dock. Settings come from the environment so the
 # same image serves the cloud test (SPEEDUP=10) and the live demo (SPEEDUP=1).
 #
-#   HOME_LOC  lat,lon,alt_m_amsl,heading_deg   (default: the dock at hole 1)
+#   HOME_LOC  lat,lon,alt_m_amsl,heading_deg   (default: the dock at the UCR field)
 #   SPEEDUP   simulation speed vs real time    (default: 1)
 #   MODEL     SITL frame                       (default: quad, "+" layout)
 #   PARM      comma-separated parameter files  (default: copter.parm, planner.parm)
 set -e
-HOME_LOC="${HOME_LOC:-37.733897,-121.929056,140,0}"
+HOME_LOC="${HOME_LOC:-33.978270,-117.319120,345,0}"
 SPEEDUP="${SPEEDUP:-1}"
 MODEL="${MODEL:-quad}"
 PARM="${PARM:-/sitl/copter.parm,/sitl/planner.parm}"

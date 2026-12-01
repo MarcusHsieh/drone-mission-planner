@@ -11,7 +11,10 @@ planner does four things:
    view and sidelap.
 2. **Boustrophedon decomposition**: splitting the group into **pieces** that
    can each be swept back and forth without leaving the shape. This is what
-   keeps the drone over the fairway on curved and dogleg holes.
+   keeps the drone over an irregular area (an L-shape, a curved strip, an
+   area with a hole cut out) instead of flying across the gaps. The test
+   field's two pitches are rectangles, so there it rarely splits; it matters
+   for areas a person draws by hand.
 3. **Sweep angle search**: trying many pass directions and keeping the
    cheapest.
 4. **Tour planning**: ordering the pieces (and, for the whole route, the
@@ -28,7 +31,8 @@ planner does four things:
 | Ordering + entry choice | `plan_tour`, `_chain_cost` |
 | Dock → groups → dock route | `MissionState.route` in [`state.py`](../../backend/app/state.py) |
 
-The effect, from the PR that added the decomposition (#2):
+The effect, from the PR that added the decomposition (#2), measured on the
+project's earlier test site, a golf course with curved and dogleg fairways:
 
 ![Hole 1 and hole 6 paths before and after decomposition. Red segments fly over ground outside the fairway.](../img/holes-1-6-before-after.png)
 

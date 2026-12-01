@@ -27,7 +27,7 @@ from typing import Any
 from . import vitals
 from .charge_plan import LegPlan, QueuePlan, plan_queue
 from .charger import DockCharger, need_pct
-from .course import Course
+from .survey_site import Site
 from .energy import EnergyModel
 from .tasks import MAX_ATTEMPTS, Task, generate_divots
 from .vehicle import LegProgress, VehicleLink, leg_mission
@@ -41,8 +41,8 @@ POLL_S = 0.2
 
 
 class TaskQueue:
-    def __init__(self, course: Course, link: VehicleLink, model: EnergyModel | None = None, charger: DockCharger | None = None) -> None:
-        self.course = course
+    def __init__(self, site: Site, link: VehicleLink, model: EnergyModel | None = None, charger: DockCharger | None = None) -> None:
+        self.site = site
         self.link = link
         self.model = model or EnergyModel.from_env()
         self.charger = charger or DockCharger(link, self.model)
@@ -51,7 +51,7 @@ class TaskQueue:
         self.plan: QueuePlan | None = None
         self.flown: list[LegPlan] = []
         self.phase = "idle"  # idle, flying, charging, done, aborted, failed
-        self.message = "No tasks. Generate divots to fill the queue."
+        self.message = "No tasks. Sweep an area or generate suspects to fill the queue."
         self.abort_requested = False
         self.version = 0
         self._runner: asyncio.Task | None = None
@@ -71,21 +71,21 @@ class TaskQueue:
         log.info(text)
 
     # -- editing the queue ---------------------------------------------------------
-    def generate(self, count: int, holes: list[int] | None = None, seed: int | None = None, replace: bool = True, service_s: float = SERVICE_S) -> None:
+    def generate(self, count: int, areas: list[int] | None = None, seed: int | None = None, replace: bool = True, service_s: float = SERVICE_S) -> None:
         if self.running:
             raise RuntimeError("The queue is running. Abort it first.")
         if replace:
             self.tasks, self.flown, self._next_id = {}, [], 1
-        new = generate_divots(self.course, count, holes, seed, service_s, self._next_id)
+        new = generate_divots(self.site, count, areas, seed, service_s, self._next_id)
         self._next_id += len(new)
         self.tasks.update({t.id: t for t in new})
         self.phase = "idle"
         self.replan()
-        self.message = f"{len(new)} divots added. {self._plan_summary()}"
+        self.message = f"{len(new)} suspects added. {self._plan_summary()}"
 
-    def add_found(self, x: float, y: float, hole: int | None, note: str = "", service_s: float = SERVICE_S) -> Task:
+    def add_found(self, x: float, y: float, area: int | None, note: str = "", service_s: float = SERVICE_S) -> Task:
         """Add one task found by a scan (or any other source) and plan it in."""
-        t = Task(id=f"D{self._next_id:02d}", kind="divot", x=x, y=y, hole=hole, service_s=service_s, note=note)
+        t = Task(id=f"D{self._next_id:02d}", kind="suspect", x=x, y=y, area=area, service_s=service_s, note=note)
         self._next_id += 1
         self.tasks[t.id] = t
         if not self.running:
@@ -100,7 +100,7 @@ class TaskQueue:
             raise RuntimeError("The queue is running. Abort it first.")
         self.tasks, self.flown, self.plan, self._next_id = {}, [], None, 1
         self.phase = "idle"
-        self.message = "No tasks. Generate divots to fill the queue."
+        self.message = "No tasks. Sweep an area or generate suspects to fill the queue."
         self._changed()
 
     def replan(self) -> QueuePlan:
@@ -129,7 +129,7 @@ class TaskQueue:
         if self.running:
             raise RuntimeError("Already running")
         if not any(t.status == "pending" for t in self.tasks.values()):
-            raise RuntimeError("No pending tasks. Generate divots first.")
+            raise RuntimeError("No pending tasks. Sweep an area or generate suspects first.")
         if self.link.flying:
             raise RuntimeError("The drone is already flying")
         if not getattr(self.link, "connected", True):
@@ -290,14 +290,14 @@ class TaskQueue:
         flown = {id(leg) for leg in self.flown}
         current = [leg for leg in (self.plan.legs if self.plan else []) if id(leg) not in flown]
         remaining = [leg for leg in current if leg.status == "planned"]
-        legs = [leg.to_json(self.model, self.tasks, self.course) for leg in self.flown + current]
+        legs = [leg.to_json(self.model, self.tasks, self.site) for leg in self.flown + current]
         return {
             "version": self.version,
             "phase": self.phase,
             "running": self.running,
             "message": self.message,
             "counts": counts,
-            "tasks": [t.to_json(self.course) for t in tasks],
+            "tasks": [t.to_json(self.site) for t in tasks],
             "legs": legs,
             "remaining": {
                 "legs": len(remaining),

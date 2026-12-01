@@ -43,7 +43,7 @@ battery monitor reads full again; that is simulation only.
 
 ![Hole 1's fairway flown on ArduPilot SITL from the Fly button: 7 of 26 waypoints reached, 5x speedup](../img/sitl-flight-hole-1.png)
 
-*The planner's map during a SITL flight of hole 1 (the cloud test machine
+*The planner's map during a SITL flight of hole 1 on the earlier golf course test site (the cloud test machine
 has no satellite tiles, so the background is plain). The white line is the
 autopilot's actual track over the planned passes.*
 
@@ -72,7 +72,7 @@ yourself and run `sitl/run-sitl.sh` with `arducopter` on the `PATH`. Then:
 
 ```bash
 cd backend
-uv run python -m tools.fly_sitl --hole 2          # prints progress and a JSON report
+uv run python -m tools.fly_sitl --area 2          # the east field; prints progress and a JSON report
 SITL_TEST=1 uv run pytest tests/test_sitl_flight.py -s
 ```
 
@@ -104,7 +104,7 @@ OpenStreetMap with OSM building boxes and never contacts Google.
 - **The compass** (top right, under the view buttons) turns with the map,
   leans with the tilt and shows the bearing. Click it to face north.
 
-![A hole 1 survey in the 3D view (built-in sim): found divots as yellow pins, placed ones not yet seen as white rings, the compass top right](../img/survey-3d-pins.png)
+![A survey on the earlier golf course test site in the 3D view (built-in sim): found divots as yellow pins, placed ones not yet seen as white rings, the compass top right](../img/survey-3d-pins.png)
 
 - **3D** tilts the map toward the route. The quad flies at its reported
   altitude and attitude, the planned passes hang at survey altitude in their
@@ -115,7 +115,7 @@ OpenStreetMap with OSM building boxes and never contacts Google.
   look along its heading. Dragging the map drops back to 3D.
 - **2D** is the top-down planning view, with the grid.
 
-![Hole 2 flown on ArduPilot SITL, in the 3D view after landing](../img/sitl-3d-hole-2.png)
+![Hole 2 of the earlier golf course test site flown on ArduPilot SITL, in the 3D view after landing](../img/sitl-3d-hole-2.png)
 
 ![The chase camera on the way back to the dock](../img/sitl-chase-hole-2.png)
 
@@ -144,14 +144,14 @@ What is real and what is drawn:
 
 ## 3D buildings and trees
 
-The 3D view puts the course's surroundings under the flight, in two layers:
+The 3D view puts the site's surroundings under the flight, in two layers:
 
 1. **OSM building boxes** (always, free). Building footprints from
    OpenStreetMap, extruded to their `height` tag, or `building:levels` x 3 m
    + 1 m, or a guess by building type (a house is 6 m). They show at once.
 2. **Google Photorealistic 3D Tiles** (with `GOOGLE_MAPS_API_KEY`, and only
    with the Satellite basemap). The
-   textured mesh of the real houses, clubhouse and trees. They stream in on
+   textured mesh of the real buildings and trees. They stream in on
    top, and the boxes fade out once they have loaded. If Google fails (bad
    key, quota, no network), the boxes stay and the legend says why.
 
@@ -187,15 +187,15 @@ clearances from it. For automated obstacle checks, use public LiDAR (USGS
 
 **Height.** Google's mesh has real ground heights. We measure the mesh's
 ground under the dock and shift the mesh so that point is at 0 m, which is
-where the mission's altitudes start. Elsewhere on the course the ground can
+where the mission's altitudes start. Elsewhere on the site the ground can
 be above or below the dock, so the drone's height over the local ground
 differs from its altitude by that much, as it does in the real flight.
 
 **OSM data.** The backend gets the buildings once from the Overpass API and
-caches them in `backend/var/osm_buildings.json`. To make that a committed
+caches them in `backend/var/osm_buildings_<site>.json` (keyed by site, so moving the site refetches). To make that a committed
 snapshot, so the demo doesn't depend on Overpass, run
 `uv run python -m tools.fetch_buildings` and commit
-`backend/app/data/osm_buildings.json`.
+`backend/app/data/osm_buildings_<site>.json`.
 
 | What | Where |
 | --- | --- |
@@ -234,7 +234,7 @@ commands from the ground station one at a time.
   flown track in 3D (see [3D view](#3d-view) below). A ground station on port
   5762 adds the standard autopilot view. Gazebo would need a Linux GUI (WSLg
   or noVNC on Windows), GPU or slow software rendering, and a model of the
-  course, for a picture of the same generic quad. See decisions
+  site, for a picture of the same generic quad. See decisions
   [D6](../decisions.md#d6-run-sitl-headless-in-docker-and-show-it-on-the-planners-map) and
   [D7](../decisions.md#d7-show-flights-in-3d-on-the-planners-map-not-in-gazebo).
 - **Copter needs `MISSION_START` to take off in AUTO.** On the ground,
@@ -244,21 +244,21 @@ commands from the ground station one at a time.
 - **We trust `MISSION_ITEM_REACHED`.** "Reached" means ArduPilot's own
   waypoint logic counted it, which in Copter is the waypoint radius
   (`WPNAV_RADIUS`, 2 m by default). Copter rounds corners, and in our flights
-  the track stayed within about 1.5 m of the planned lines (holes 2 and 6,
+  the track stayed within about 1.5 m of the planned lines (golf course holes 2 and 6,
   November 2026). The test allows 8 m.
 - **Copter doesn't report reaching `NAV_LAND`.** Landing is checked by the
   final position and the vehicle disarming instead.
 - **Battery is a placeholder.** `sitl/planner.parm` sets `BATT_CAPACITY` so a
   full pack lasts about 20 minutes, like the built-in sim. The stock 3300 mAh
-  ran out in about 6 minutes, before a long fairway was done. Low-battery
+  ran out in about 6 minutes, before a long survey was done. Low-battery
   failsafes are off, as in ArduPilot's SITL defaults. The real pack and
   failsafe settings come with the airframe.
 - **A simulated downward rangefinder.** `sitl/planner.parm` adds SITL's
   rangefinder (`RNGFND1_TYPE` 100) with the TFmini-S's 0.1 to 12 m range, so
   the dashboard's Rangefinder panel has data. Copter 4.6 still takes the
   limits in centimeters (`RNGFND1_MIN_CM`, `RNGFND1_MAX_CM`). On the real
-  drone the TFmini-S is `RNGFND1_TYPE` 20 on a serial port. The hole 2 SITL
-  test passes with it (November 2026). See
+  drone the TFmini-S is `RNGFND1_TYPE` 20 on a serial port. The SITL
+  flight test passes with it. See
   [Flight dashboard](dashboard.md).
 - **Generic quad.** The SITL model is ArduPilot's `quad` (a + frame) with
   default tuning. Modeling the real airframe means a new SITL model or

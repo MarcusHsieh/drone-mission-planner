@@ -55,7 +55,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - name: Fly hole 2's fairway, then a divot task queue with charge stops
+      - name: Fly the east field, then a divot task queue with charge stops
         working-directory: backend
         env:
           SITL_TEST: "1"

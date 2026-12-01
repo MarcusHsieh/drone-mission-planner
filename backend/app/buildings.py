@@ -1,11 +1,11 @@
-"""OSM buildings around the course, as GeoJSON with a height for each.
+"""OSM buildings around the site, as GeoJSON with a height for each.
 
 The 3D view extrudes these into boxes: the free fallback and the placeholder
 while Google's photorealistic tiles load. Data comes from, in order:
 
-1. app/data/osm_buildings.json, a snapshot committed to the repo
+1. app/data/osm_buildings_<site>.json, a snapshot committed to the repo
    (`uv run python -m tools.fetch_buildings` writes it),
-2. var/osm_buildings.json, a cache written on the first request,
+2. var/osm_buildings_<site>.json, a cache written on the first request,
 3. the Overpass API, once, to fill that cache.
 """
 
@@ -21,24 +21,24 @@ from typing import Any
 import httpx
 
 from . import config
-from .course import Course
+from .survey_site import Site
 from .geo import CELL_M
 
 log = logging.getLogger(__name__)
 
-SNAPSHOT = Path(__file__).resolve().parent / "data" / "osm_buildings.json"
+SNAPSHOT_DIR = Path(__file__).resolve().parent / "data"
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
-MARGIN_M = 300.0  # around the course grid
+MARGIN_M = 300.0  # around the site grid
 LEVEL_M = 3.0
 # Without height or building:levels, guess from the building type.
 DEFAULT_HEIGHT_M = {"house": 6.0, "detached": 6.0, "residential": 7.0, "garage": 3.0, "garages": 3.0, "shed": 2.5, "roof": 4.0, "carport": 3.0}
 FALLBACK_HEIGHT_M = 6.0
 
 
-def bbox(course: Course) -> tuple[float, float, float, float]:
-    """(south, west, north, east) of the course grid plus a margin."""
-    i0, j0, i1, j1 = course.cell_bounds
-    c = course.frame
+def bbox(site: Site) -> tuple[float, float, float, float]:
+    """(south, west, north, east) of the site grid plus a margin."""
+    i0, j0, i1, j1 = site.cell_bounds
+    c = site.frame
     w, s = c.to_lonlat(i0 * CELL_M - MARGIN_M, j0 * CELL_M - MARGIN_M)
     e, n = c.to_lonlat(i1 * CELL_M + MARGIN_M, j1 * CELL_M + MARGIN_M)
     return s, w, n, e
@@ -83,8 +83,8 @@ def to_geojson(overpass: dict[str, Any]) -> dict[str, Any]:
     return {"type": "FeatureCollection", "features": features}
 
 
-def fetch(course: Course, timeout: float = 60.0) -> dict[str, Any]:
-    s, w, n, e = bbox(course)
+def fetch(site: Site, timeout: float = 60.0) -> dict[str, Any]:
+    s, w, n, e = bbox(site)
     query = f"[out:json][timeout:50];way[building]({s:.6f},{w:.6f},{n:.6f},{e:.6f});out tags geom;"
     r = httpx.post(OVERPASS_URL, data={"data": query}, timeout=timeout, headers={"User-Agent": "drone-mission-planner"})
     r.raise_for_status()
@@ -92,8 +92,8 @@ def fetch(course: Course, timeout: float = 60.0) -> dict[str, Any]:
 
 
 class Buildings:
-    def __init__(self, course: Course) -> None:
-        self.course = course
+    def __init__(self, site: Site) -> None:
+        self.site = site
         self._lock = threading.Lock()
         self._data: dict[str, Any] | None = None
         self.source = ""
@@ -110,13 +110,15 @@ class Buildings:
             return {"source": self.source, "error": None, **self._data}
 
     def _load(self) -> dict[str, Any]:
-        cache = config.DATA_DIR / "osm_buildings.json"
-        for path, source in ((SNAPSHOT, "snapshot"), (cache, "cache")):
+        # Keyed by site, so moving the site never shows the old site's buildings.
+        name = f"osm_buildings_{self.site.slug}.json"
+        cache = config.DATA_DIR / name
+        for path, source in ((SNAPSHOT_DIR / name, "snapshot"), (cache, "cache")):
             if path.exists():
                 self.source = source
                 return json.loads(path.read_text())
         try:
-            data = fetch(self.course)
+            data = fetch(self.site)
         except (httpx.HTTPError, ValueError) as e:
             # Try again on the next page load rather than caching the failure.
             self.error = f"Could not fetch OSM buildings from Overpass: {e}"

@@ -7,28 +7,28 @@ from fastapi.testclient import TestClient
 from app import config
 from app import main as appmain
 from app.charge_plan import plan_queue
-from app.course import Course
 from app.energy import EnergyModel, estimate_leg
 from app.geo import LocalFrame
 from app.mavlink_mission import build_leg_mission, mavlink
 from app.sim import DroneSim
 from app.task_queue import TaskQueue
 from app.tasks import generate_divots
+from app.survey_site import Site
 from app.vehicle import leg_mission
 
-COURSE = Course()
+SITE = Site()
 
 
-def test_divots_are_on_fairways_and_spaced():
-    ts = generate_divots(COURSE, 30, seed=3)
+def test_divots_are_in_areas_and_spaced():
+    ts = generate_divots(SITE, 30, seed=3)
     assert len(ts) == 30 and len({t.id for t in ts}) == 30
-    assert all(t.hole is not None and t.status == "pending" for t in ts)
+    assert all(t.area is not None and t.status == "pending" for t in ts)
     for a in ts:
         for b in ts:
             if a is not b:
                 assert (a.x - b.x) ** 2 + (a.y - b.y) ** 2 >= 6.0**2 - 1e-6
-    only4 = generate_divots(COURSE, 5, holes=[4], seed=1)
-    assert {t.hole for t in only4} == {4}
+    only2 = generate_divots(SITE, 5, areas=[2], seed=1)
+    assert {t.area for t in only2} == {2}
 
 
 def test_leg_estimate_grows_with_stops_and_includes_margin():
@@ -43,7 +43,7 @@ def test_leg_estimate_grows_with_stops_and_includes_margin():
 
 def test_plan_splits_into_legs_within_budget():
     m = EnergyModel()
-    ts = generate_divots(COURSE, 40, seed=7)
+    ts = generate_divots(SITE, 40, seed=7)
     p = plan_queue(ts, m, 4.0)
     assert len(p.legs) >= 2, "40 divots should not fit on one 5000 mAh battery"
     flat = [tid for leg in p.legs for tid in leg.task_ids]
@@ -56,9 +56,9 @@ def test_plan_splits_into_legs_within_budget():
 
 def test_unreachable_task_is_reported():
     tiny = dataclasses.replace(EnergyModel(), pack_mah=300)
-    ts = generate_divots(COURSE, 10, seed=2)
+    ts = generate_divots(SITE, 10, seed=2)
     p = plan_queue(ts, tiny, 4.0)
-    assert p.unreachable  # some holes are too far for a 300 mAh pack
+    assert p.unreachable  # some divots are too far for a 300 mAh pack
     assert set(p.unreachable).isdisjoint(tid for leg in p.legs for tid in leg.task_ids)
 
 
@@ -72,11 +72,11 @@ def test_leg_mission_items_and_task_seqs():
     assert items[where["D02"]["depart"]].alt == 15.0
 
 
-def _run_queue(model: EnergyModel, n: int, seed: int, abort_after_s: float | None = None, holes: list[int] | None = None, vehicle: EnergyModel | None = None) -> TaskQueue:
+def _run_queue(model: EnergyModel, n: int, seed: int, abort_after_s: float | None = None, areas: list[int] | None = None, vehicle: EnergyModel | None = None) -> TaskQueue:
     async def go() -> TaskQueue:
-        sim = DroneSim(COURSE.frame, vehicle or model)
-        q = TaskQueue(COURSE, sim, model)
-        q.generate(n, holes=holes, seed=seed)
+        sim = DroneSim(SITE.frame, vehicle or model)
+        q = TaskQueue(SITE, sim, model)
+        q.generate(n, areas=areas, seed=seed)
         q.start()
         t0 = time.monotonic()
         while q.running:
@@ -91,9 +91,9 @@ def _run_queue(model: EnergyModel, n: int, seed: int, abort_after_s: float | Non
 
 def test_queue_flies_every_leg_and_charges_between(monkeypatch):
     monkeypatch.setattr(config, "SIM_SPEEDUP", 400.0)
-    # A smaller pack and nearby holes: several legs, all reachable, and quick to fly.
+    # A smaller pack: several legs, all reachable, and quick to fly.
     model = dataclasses.replace(EnergyModel(), pack_mah=2500, charge_speedup=1e6)
-    q = _run_queue(model, 12, seed=5, holes=[1, 2, 3])
+    q = _run_queue(model, 12, seed=5)
     s = q.snapshot()
     assert s["phase"] == "done", s["message"]
     assert s["counts"]["done"] == 12 and s["counts"]["failed"] == 0
@@ -111,7 +111,7 @@ def test_battery_guard_cuts_a_leg_short_and_replans(monkeypatch):
     monkeypatch.setattr(config, "SIM_SPEEDUP", 400.0)
     plan = dataclasses.replace(EnergyModel(), charge_speedup=1e6)
     hungry = dataclasses.replace(plan, hover_a=60.0, cruise_a=60.0, climb_a=70.0, descent_a=50.0)
-    q = _run_queue(plan, 12, seed=11, holes=[3, 4, 5], vehicle=hungry)
+    q = _run_queue(plan, 12, seed=11, vehicle=hungry)
     s = q.snapshot()
     assert any(leg["status"] == "cut_short" for leg in s["legs"]), [leg["status"] for leg in s["legs"]]
     assert s["phase"] == "done" and s["counts"]["active"] == 0 and s["counts"]["pending"] == 0
@@ -133,7 +133,7 @@ def test_queue_api(monkeypatch):
     monkeypatch.setattr(config, "SIM_SPEEDUP", 400.0)
     monkeypatch.setattr(appmain.tasks, "model", dataclasses.replace(appmain.tasks.model, charge_speedup=1e6))
     with TestClient(appmain.app) as c:
-        s = c.post("/api/queue/divots", json={"count": 6, "holes": [1, 2], "seed": 4}).json()
+        s = c.post("/api/queue/divots", json={"count": 6, "areas": [1, 2], "seed": 4}).json()
         assert len(s["tasks"]) == 6 and s["legs"] and s["legs"][0]["path"]
         assert s["energy"]["pack_mah"] == 5000 and s["energy"]["calibrated"] is False
         assert c.post("/api/queue/run").status_code == 200

@@ -41,7 +41,7 @@ class LegPlan:
     status: str = "planned"  # planned, flying, done, cut_short, aborted, failed
     actual: dict = field(default_factory=dict)  # filled in after the leg flies
 
-    def to_json(self, model: EnergyModel, tasks: dict[str, Task], course=None) -> dict:
+    def to_json(self, model: EnergyModel, tasks: dict[str, Task], site=None) -> dict:
         path = [DOCK] + [(tasks[t].x, tasks[t].y) for t in self.task_ids] + [DOCK]
         out = {
             "index": self.index,
@@ -56,8 +56,8 @@ class LegPlan:
             "actual": self.actual,
             "breakdown_s": {k: round(v) for k, v in self.est.breakdown_s.items()},
         }
-        if course is not None:
-            out["path"] = [course.frame.to_lonlat(x, y) for x, y in path]
+        if site is not None:
+            out["path"] = [site.frame.to_lonlat(x, y) for x, y in path]
         return out
 
 

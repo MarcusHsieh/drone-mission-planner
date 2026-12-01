@@ -21,7 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from . import config
 from .agent import Agent
 from .buildings import Buildings
-from .course import DOCK_LAT, DOCK_LON, DOCK_OSM_WAY, Course
+from .survey_site import DOCK_ALT_M, DOCK_LABEL, DOCK_LAT, DOCK_LON, Site
 from .geo import CELL_M
 from .sim import DroneSim
 from .sitl_drone import SitlDrone
@@ -32,19 +32,19 @@ from .w3w import W3WCache
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-course = Course()
-state = MissionState(course)
-w3w = W3WCache(course)
-buildings = Buildings(course)
+site = Site()
+state = MissionState(site)
+w3w = W3WCache(site)
+buildings = Buildings(site)
 if config.FLIGHT_BACKEND == "sitl":
-    sim: DroneSim | SitlDrone = SitlDrone(course.frame, config.SITL_CONNECTION)
+    sim: DroneSim | SitlDrone = SitlDrone(site.frame, config.SITL_CONNECTION)
 else:
-    sim = DroneSim(course.frame)
+    sim = DroneSim(site.frame)
 # The task queue plans legs and drives the same vehicle link the Fly button uses.
-tasks = TaskQueue(course, sim)
+tasks = TaskQueue(site, sim)
 # Divots you place (hidden from the planner) and the simulated camera that finds them.
-field = DivotField(course, tasks, sim)
-agent = Agent(course, state, tasks, field)
+field = DivotField(site, tasks, sim)
+agent = Agent(site, state, tasks, field)
 
 
 @asynccontextmanager
@@ -72,16 +72,15 @@ class ChatReq(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
 
 
-@app.get("/api/course")
-def get_course() -> dict:
+@app.get("/api/site")
+def get_site() -> dict:
     return {
-        "name": course.name,
-        "osm_relation": course.osm_relation,
-        "dock": {"lat": DOCK_LAT, "lon": DOCK_LON, "osm_way": DOCK_OSM_WAY, "label": "Dock (hole 1 back tee)"},
-        "frame": {"lat0": course.frame.lat0, "lon0": course.frame.lon0, "cell_m": CELL_M},
-        "cell_bounds": course.cell_bounds,
-        "holes": course.hole_summary(),
-        "features": course.geojson(),
+        "name": site.name,
+        "dock": {"lat": DOCK_LAT, "lon": DOCK_LON, "alt_m": DOCK_ALT_M, "label": DOCK_LABEL},
+        "frame": {"lat0": site.frame.lat0, "lon0": site.frame.lon0, "cell_m": CELL_M},
+        "cell_bounds": site.cell_bounds,
+        "areas": site.area_summary(),
+        "features": site.geojson(),
         "agent": {"model": config.AGENT_MODEL, "configured": bool(config.ANTHROPIC_API_KEY)},
         "w3w_configured": bool(config.W3W_API_KEY),
         # Sent to the browser on purpose: the 3D tiles are fetched from there.
@@ -155,14 +154,14 @@ def chat_reset() -> dict:
 
 @app.get("/api/w3w")
 async def w3w_lookup(i: int, j: int) -> dict:
-    if not course.in_bounds((i, j)):
-        raise HTTPException(400, "Cell is outside the course grid")
+    if not site.in_bounds((i, j)):
+        raise HTTPException(400, "Cell is outside the site grid")
     return await run_in_threadpool(w3w.lookup, (i, j))
 
 
 class DivotReq(BaseModel):
     count: int = Field(default=20, ge=1, le=200)
-    holes: list[int] | None = None
+    areas: list[int] | None = None
     seed: int | None = None
     replace: bool = True
     service_s: float = Field(default=15.0, ge=0, le=600)
@@ -182,7 +181,7 @@ class PlacedReq(BaseModel):
     points: list[tuple[float, float]] = []  # lon, lat
     ids: list[str] = []
     count: int = Field(default=10, ge=1, le=200)
-    holes: list[int] | None = None
+    areas: list[int] | None = None
     seed: int | None = None
 
 
@@ -191,14 +190,14 @@ def field_divots(req: PlacedReq) -> dict:
     if field.scanning:
         raise HTTPException(409, "A survey is flying. Wait for it to land.")
     if req.op == "add":
-        field.add([course.frame.to_xy(lon, lat) for lon, lat in req.points])
+        field.add([site.frame.to_xy(lon, lat) for lon, lat in req.points])
     elif req.op == "remove":
         field.remove(req.ids)
     elif req.op == "clear":
         field.clear()
     else:
         try:
-            field.scatter(req.count, req.holes, req.seed)
+            field.scatter(req.count, req.areas, req.seed)
         except ValueError as e:
             raise HTTPException(400, str(e))
     return queue_snapshot()
@@ -207,7 +206,7 @@ def field_divots(req: PlacedReq) -> dict:
 @app.post("/api/queue/divots")
 def queue_divots(req: DivotReq) -> dict:
     try:
-        tasks.generate(req.count, req.holes, req.seed, req.replace, req.service_s)
+        tasks.generate(req.count, req.areas, req.seed, req.replace, req.service_s)
     except (RuntimeError, ValueError) as e:
         raise HTTPException(409, str(e))
     return queue_snapshot()

@@ -41,7 +41,7 @@ export class Photoreal {
     tiles.registerPlugin(new TilesFadePlugin());
     const draco = new DRACOLoader().setDecoderPath("/draco/");
     tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
-    // Keep the download set small: the demo stays around one golf course.
+    // Keep the download set small: the demo stays around one field.
     tiles.lruCache.maxSize = 600;
     this.tiles = tiles;
     this.group = tiles.group as unknown as THREE.Group;

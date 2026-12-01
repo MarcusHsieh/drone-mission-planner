@@ -13,7 +13,7 @@ a cell corner. Users and the agent pick cells, connected cells form
 | The same math for the map | [`frontend/src/geo.ts`](../../frontend/src/geo.ts) (`LocalFrame`) |
 | Grouping and stable group numbers | [`backend/app/planner.py`](../../backend/app/planner.py) (`components`, `regroup`) |
 | The selection and its groups | [`backend/app/state.py`](../../backend/app/state.py) (`MissionState`) |
-| Grid extent | [`backend/app/course.py`](../../backend/app/course.py) (`Course.cell_bounds`) |
+| Grid extent | [`backend/app/survey_site.py`](../../backend/app/survey_site.py) (`Site.cell_bounds`) |
 
 > **Keep in sync:** `geo.py` and `geo.ts` must use exactly the same formulas,
 > or a cell index will point to different squares on the map and in the
@@ -68,17 +68,17 @@ flowchart LR
   also a distance from home, which makes routes, logs and tests easy to read.
   Moving the dock would move every cell, so saved selections (when they exist)
   would need to store lon/lat, not cell indices.
-- **Equirectangular, not UTM.** The front nine fits in a box about
-  1.0 km × 0.9 km around the dock (from `Course.cell_bounds`). At that size
+- **Equirectangular, not UTM.** The test field and its margin fit in a box
+  about 300 m × 225 m around the dock (from `Site.cell_bounds`). At that size
   the error is far smaller than one 3 m cell, and the formula is short enough
   to copy into TypeScript exactly. If the project grows to areas many
   kilometers across, switch to a proper projection on both sides.
 - **3 m cells.** This is a placeholder chosen for the demo. It is fine enough
-  to follow fairway edges and coarse enough to click. It is not tied to the
+  to follow an area's edges and coarse enough to click. It is not tied to the
   camera footprint (about 25 m at 15 m altitude), so the grid sets what gets
   selected, and the planner then decides how to fly it. See
   [decisions](../decisions.md).
-- **Center-in-shape rasterization** (`Course.cells_in`). A cell counts if its
+- **Center-in-shape rasterization** (`Site.cells_in`). A cell counts if its
   center is inside the feature. The edges of a selection can therefore be off
   by up to half a cell (1.5 m) from the true shape.
 - **4-connectivity, not 8.** Two cells that touch only at a corner form

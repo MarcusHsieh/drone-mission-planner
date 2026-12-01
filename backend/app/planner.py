@@ -5,8 +5,8 @@ stable across edits: a new component takes the number of the old group it
 overlaps most, and brand-new components take the smallest free number.
 
 Preview: coverage path planning per group. The group is split into
-boustrophedon pieces (so passes never fly across gaps in a curved or dogleg
-fairway), the sweep angle is searched, and pieces are ordered with
+boustrophedon pieces (so passes never fly across gaps or around concave
+corners of an irregular area), the sweep angle is searched, and pieces are ordered with
 nearest-neighbor plus 2-opt. The route over groups uses the same tour
 planner, allowing each group's path to be flown in either direction. M1 has
 no sorties or battery math; the numbers are estimates for the stats panel.

@@ -13,22 +13,22 @@ import time
 import httpx
 
 from . import config
-from .course import Course
+from .survey_site import Site
 from .geo import Cell, cell_center
 
 API_URL = "https://api.what3words.com/v3/convert-to-3wa"
 
 
 class W3WCache:
-    def __init__(self, course: Course) -> None:
-        self.course = course
+    def __init__(self, site: Site) -> None:
+        self.site = site
         config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(config.DATA_DIR / "w3w_cache.sqlite3", check_same_thread=False)
+        self._db = sqlite3.connect(config.DATA_DIR / f"w3w_cache_{site.slug}.sqlite3", check_same_thread=False)
         self._db.execute("CREATE TABLE IF NOT EXISTS w3w (i INT, j INT, words TEXT, fetched_at REAL, PRIMARY KEY (i, j))")
         self._lock = threading.Lock()
 
     def lookup(self, cell: Cell) -> dict:
-        lon, lat = self.course.frame.to_lonlat(*cell_center(cell))
+        lon, lat = self.site.frame.to_lonlat(*cell_center(cell))
         base = {"cell": list(cell), "lat": round(lat, 7), "lon": round(lon, 7)}
         with self._lock:
             row = self._db.execute("SELECT words FROM w3w WHERE i=? AND j=?", cell).fetchone()

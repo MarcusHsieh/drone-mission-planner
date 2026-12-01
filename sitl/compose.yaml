@@ -12,5 +12,6 @@ services:
       - "127.0.0.1:5763:5763"   # spare: MAVProxy or a second GCS
     environment:
       SPEEDUP: "${SPEEDUP:-1}"
-      # HOME_LOC: "37.733897,-121.929056,140,0"
+      # The dock (app/survey_site.py). Override to start SITL somewhere else.
+      HOME_LOC: "${HOME_LOC:-33.978270,-117.319120,345,0}"
     stop_grace_period: 2s

@@ -9,12 +9,12 @@ from app.main import app
 def test_select_preview_fly_roundtrip(monkeypatch):
     monkeypatch.setattr(config, "SIM_SPEEDUP", 200.0)
     with TestClient(app) as c:
-        course = c.get("/api/course").json()
-        assert course["dock"]["lat"] == 37.733897
-        assert len(course["holes"]) == 9
-        s = c.post("/api/selection", json={"op": "set", "box": [-60, -40, -40, -20]}).json()
+        site = c.get("/api/site").json()
+        assert site["dock"]["lat"] == 33.978270 and site["dock"]["alt_m"] == 345.0
+        assert [a["area"] for a in site["areas"]] == [1, 2]
+        s = c.post("/api/selection", json={"op": "set", "box": [-20, 10, 0, 30]}).json()
         assert s["total_cells"] == 21 * 21 and len(s["groups"]) == 1
-        s = c.post("/api/selection", json={"op": "toggle", "cells": [[-50, -30]]}).json()
+        s = c.post("/api/selection", json={"op": "toggle", "cells": [[-10, 20]]}).json()
         assert s["total_cells"] == 21 * 21 - 1
         assert c.post("/api/fly").status_code == 400  # no preview yet
         s = c.post("/api/preview", json={}).json()
@@ -35,7 +35,7 @@ def test_select_preview_fly_roundtrip(monkeypatch):
 def test_agent_without_key_is_clear(monkeypatch):
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
     with TestClient(app) as c:
-        r = c.post("/api/agent", json={"message": "survey hole 4"})
+        r = c.post("/api/agent", json={"message": "survey the west field"})
         assert r.status_code == 503 and "ANTHROPIC_API_KEY" in r.json()["detail"]
 
 
@@ -55,7 +55,7 @@ def test_telemetry_has_dashboard_fields(monkeypatch):
         assert DASHBOARD_KEYS <= set(t)
         assert t["battery"]["capacity_mah"] > 0 and t["battery"]["voltage_v"] > 14  # 4S
         assert t["ekf"]["level"] == "ok" and t["prearm"]["ok"] is True
-        c.post("/api/selection", json={"op": "set", "box": [-50, -30, -46, -26]})
+        c.post("/api/selection", json={"op": "set", "box": [-20, 10, -16, 14]})
         c.post("/api/preview", json={})
         assert c.post("/api/fly").status_code == 200
         with c.websocket_connect("/ws/telemetry") as ws:

@@ -1,16 +1,17 @@
 import math
 
 import pytest
+from shapely.geometry import Point
 
-from app.course import DOCK_LAT, DOCK_LON, Course
 from app.geo import LocalFrame, cell_of
 from app.planner import components, preview_path, regroup
 from app.state import MissionState
+from app.survey_site import DOCK_LAT, DOCK_LON, Site
 
 
 @pytest.fixture(scope="module")
-def course():
-    return Course()
+def site():
+    return Site()
 
 
 def test_frame_roundtrip():
@@ -22,15 +23,18 @@ def test_frame_roundtrip():
     assert cell_of(-0.1, 2.9) == (-1, 0)
 
 
-def test_front_nine_loaded(course):
-    assert sorted(course.holes) == list(range(1, 10))
-    for h in course.holes.values():
-        assert h.fairway is not None and h.green is not None
-    # Hole 1's line starts at the dock tee.
-    x, y = course.holes[1].line.coords[0]
-    assert math.hypot(x, y) < 2
-    # Areas roughly match the plan's OSM table (fairways minus greens).
-    assert 4500 < course.holes[4].fairway.area < 6500
+def test_site_loaded(site):
+    assert sorted(site.areas) == [1, 2]
+    # The two pitches: about 114 x 100 m and 60 x 100 m.
+    assert 10500 < site.areas[1].geom.area < 12000
+    assert 5500 < site.areas[2].geom.area < 6500
+    # The dock is on the field's south edge, just outside both areas.
+    for a in site.areas.values():
+        assert 0 < a.geom.distance(Point(0, 0)) < 6
+    # Everything selectable is on the grid.
+    assert all(site.in_bounds(c) for a in site.areas for c in site.area_cells(a))
+    assert site.area_at(*site.areas[2].geom.representative_point().coords[0]) == 2
+    assert site.area_at(0, -30) is None
 
 
 def test_four_connectivity():
@@ -52,17 +56,16 @@ def test_group_ids_stable():
     assert set(g3) == {1, 2, 3}
 
 
-def test_hole4_fairway_selection_and_preview(course):
-    s = MissionState(course)
-    cells = course.feature_cells(4, "fairway")
-    s.edit("add", cells)
-    assert len(s.groups) == 2  # main fairway + approach (the collar around the green joins the approach)
+def test_area_selection_and_preview(site):
+    s = MissionState(site)
+    s.edit("add", site.area_cells(1) | site.area_cells(2))
+    assert len(s.groups) == 2  # the pitches are about 4 m apart, more than a cell
     s.preview()
     snap = s.snapshot()
     assert snap["route"]["total_m"] > snap["route"]["survey_m"] > 0
+    assert sorted(g["areas"] for g in snap["groups"]) == [[1], [2]]
     for g in snap["groups"]:
         assert g["preview"]["passes"] >= 2
-        assert g["holes"] == [4]
     # Editing a group drops its stale preview.
     any_cell = next(iter(s.groups[1]))
     s.edit("remove", {any_cell})
@@ -77,17 +80,16 @@ def test_preview_covers_rectangle():
     assert 300 < p.length_m < 400
 
 
-def _fairway_paths():
-    from app.course import Course
+def _area_paths():
     from app.planner import cells_polygon
 
-    course = Course()
-    for hole in range(1, 10):
-        for comp in components(course.feature_cells(hole, "fairway")):
-            yield hole, comp, preview_path(comp), cells_polygon(comp)
+    site = Site()
+    for area in site.areas:
+        for comp in components(site.area_cells(area)):
+            yield area, comp, preview_path(comp), cells_polygon(comp)
 
 
-def test_paths_cover_every_fairway_cell():
+def test_paths_cover_every_area_cell():
     import numpy as np
     import shapely
     from shapely.geometry import LineString
@@ -96,21 +98,19 @@ def test_paths_cover_every_fairway_cell():
     from app.planner import pass_spacing_m
 
     limit = pass_spacing_m() / 2 + CELL_M  # well inside the camera's half footprint (12.6 m)
-    for hole, comp, p, _ in _fairway_paths():
+    for area, comp, p, _ in _area_paths():
         centers = shapely.points(np.array([((i + 0.5) * CELL_M, (j + 0.5) * CELL_M) for i, j in comp]))
         d = shapely.distance(LineString(p.waypoints), centers)
-        assert d.max() <= limit, (hole, float(d.max()))
+        assert d.max() <= limit, (area, float(d.max()))
 
 
-def test_dogleg_paths_stay_over_the_fairway():
+def test_paths_stay_over_the_area():
     from shapely.geometry import LineString
 
-    for hole, comp, p, poly in _fairway_paths():
+    for area, comp, p, poly in _area_paths():
         line = LineString(p.waypoints)
         outside = line.difference(poly.buffer(1.5)).length
-        assert outside <= max(0.12 * line.length, 20), (hole, outside, line.length)
-        if hole == 6 and len(comp) > 500:
-            assert line.length < 1700  # was 3,002 m with one sweep over the whole dogleg (1,605 m with the edge margin)
+        assert outside <= max(0.12 * line.length, 20), (area, outside, line.length)
 
 
 def test_l_shape_is_split_not_bridged():

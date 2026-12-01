@@ -1,10 +1,10 @@
 """Fly a planner mission on ArduPilot SITL from the command line, headless.
 
     cd backend
-    uv run python -m tools.fly_sitl --hole 2
-    uv run python -m tools.fly_sitl --hole 4 --feature fairway --connection tcp:127.0.0.1:5760
+    uv run python -m tools.fly_sitl --area 2
+    uv run python -m tools.fly_sitl --area 1 --connection tcp:127.0.0.1:5760
 
-It selects a hole's feature the same way the agent's select_area tool does,
+It selects a survey area the same way the agent's select_area tool does,
 plans the route with the planner, uploads it to SITL, flies it, and prints a
 report: which waypoints the autopilot reported reached, how far the flown
 track strayed from the planned route, and where it landed. Exit code 0 means
@@ -23,7 +23,7 @@ import time
 from shapely.geometry import LineString, Point
 
 from app import config
-from app.course import Course
+from app.survey_site import Site
 from app.mavlink_mission import nav_seqs
 from app.sitl_drone import SitlDrone
 from app.state import MissionState
@@ -31,20 +31,20 @@ from app.state import MissionState
 LAND_TOLERANCE_M = 3.0
 
 
-def plan_route(course: Course, hole: int, feature: str) -> dict:
-    state = MissionState(course)
-    state.edit("add", course.feature_cells(hole, feature, 30.0))
+def plan_route(site: Site, area: int) -> dict:
+    state = MissionState(site)
+    state.edit("add", site.area_cells(area))
     state.preview()
     route = state.route()
     if route is None:
-        raise SystemExit(f"Nothing to fly: hole {hole} has no {feature} cells")
+        raise SystemExit(f"Nothing to fly: area {area} has no cells")
     return route
 
 
-def fly(hole: int, feature: str, connection: str, timeout_s: float, quiet: bool = False) -> dict:
-    course = Course()
-    route = plan_route(course, hole, feature)
-    drone = SitlDrone(course.frame, connection)
+def fly(area: int, connection: str, timeout_s: float, quiet: bool = False) -> dict:
+    site = Site()
+    route = plan_route(site, area)
+    drone = SitlDrone(site.frame, connection)
     deadline = time.monotonic() + 60
     while not drone.connected:
         if time.monotonic() > deadline:
@@ -69,8 +69,7 @@ def fly(hole: int, feature: str, connection: str, timeout_s: float, quiet: bool 
     land_xy = drone.frame.to_xy(drone.v["lon"], drone.v["lat"])
     expected = nav_seqs(drone.items)
     report = {
-        "hole": hole,
-        "feature": feature,
+        "area": area,
         "phase": drone.phase,
         "message": drone.message,
         "mission_items": len(drone.items),
@@ -98,13 +97,12 @@ def fly(hole: int, feature: str, connection: str, timeout_s: float, quiet: bool 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--hole", type=int, default=2)
-    ap.add_argument("--feature", default="fairway", choices=["fairway", "green", "tees", "corridor"])
+    ap.add_argument("--area", type=int, default=2)
     ap.add_argument("--connection", default=config.SITL_CONNECTION)
     ap.add_argument("--timeout", type=float, default=1200, help="seconds of wall time before giving up")
     args = ap.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
-    report = fly(args.hole, args.feature, args.connection, args.timeout)
+    report = fly(args.area, args.connection, args.timeout)
     print(json.dumps(report, indent=2))
     sys.exit(0 if report["ok"] else 1)
 

@@ -51,13 +51,13 @@ export function setupTasks(focus: (b: [number, number, number, number]) => void,
   toastFn = toast;
   $("#btn-divots").addEventListener("click", async () => {
     const count = Number($<HTMLInputElement>("#divot-count").value) || 20;
-    const raw = $<HTMLInputElement>("#divot-holes").value.trim();
-    const holes = raw ? raw.split(/[\s,]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0) : null;
-    await act(() => api.divots(count, holes && holes.length ? holes : null, null), true);
+    const raw = $<HTMLInputElement>("#divot-areas").value.trim();
+    const areas = raw ? raw.split(/[\s,]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0) : null;
+    await act(() => api.divots(count, areas && areas.length ? areas : null, null), true);
   });
   $("#btn-queue-run").addEventListener("click", () => act(api.queueRun));
   $("#btn-place").addEventListener("click", () => setPlacing(!placing));
-  $("#btn-scatter").addEventListener("click", () => act(() => api.placed({ op: "scatter", count: 10, holes: [1] })));
+  $("#btn-scatter").addEventListener("click", () => act(() => api.placed({ op: "scatter", count: 10, areas: [1] })));
   $("#btn-placed-clear").addEventListener("click", () => act(() => api.placed({ op: "clear" })));
   $("#btn-queue-abort").addEventListener("click", () => act(api.queueAbort));
   $("#btn-queue-clear").addEventListener("click", () => act(api.queueClear));
@@ -143,7 +143,7 @@ function showTask(t: QueueTask) {
   new maplibregl.Popup({ offset: 10, maxWidth: "260px" })
     .setLngLat([t.lon, t.lat])
     .setHTML(
-      `<b>${esc(t.id)}</b> · divot${t.hole ? ` on hole ${t.hole}` : ""}
+      `<b>${esc(t.id)}</b> · suspect${t.area ? ` in area ${t.area}` : ""}
        <div><span class="task-status ${t.status}">${t.status}</span>${t.leg ? ` · leg ${t.leg}` : ""}${t.attempts ? ` · ${t.attempts} ${t.attempts === 1 ? "try" : "tries"}` : ""}</div>
        <div class="muted">${t.x.toFixed(1)} m E, ${t.y.toFixed(1)} m N of the dock · ${t.service_s} s on station</div>
        ${t.note ? `<div class="muted">${esc(t.note)}</div>` : ""}`,
@@ -239,7 +239,7 @@ function drawPanel(s: QueueState) {
       </table>`
     : n
       ? ""
-      : `<div class="empty">No tasks. Generate divots to fill the queue: the planner splits them into legs that each fit on one battery, with a charge stop on the dock between legs.</div>`;
+      : `<div class="empty">No suspects yet. Sweep an area or generate suspects: the planner splits the confirm revisits into legs that each fit on one battery, with a charge stop on the dock between legs.</div>`;
   $("#queue-legs").querySelectorAll<HTMLElement>("[data-leg]").forEach((el) =>
     el.addEventListener("click", () => {
       const l = q?.legs.find((x) => x.index === Number(el.dataset.leg));
@@ -248,7 +248,7 @@ function drawPanel(s: QueueState) {
   );
 
   $("#queue-tasks").innerHTML = n
-    ? `<div class="task-chips">${s.tasks.map((t) => `<button class="task-chip ${t.status}" data-task="${esc(t.id)}" title="${esc(`${t.id}: ${t.status}${t.hole ? `, hole ${t.hole}` : ""}${t.leg ? `, leg ${t.leg}` : ""}${t.note ? `. ${t.note}` : ""}`)}">${esc(t.id)}</button>`).join("")}</div>`
+    ? `<div class="task-chips">${s.tasks.map((t) => `<button class="task-chip ${t.status}" data-task="${esc(t.id)}" title="${esc(`${t.id}: ${t.status}${t.area ? `, area ${t.area}` : ""}${t.leg ? `, leg ${t.leg}` : ""}${t.note ? `. ${t.note}` : ""}`)}">${esc(t.id)}</button>`).join("")}</div>`
     : "";
   $("#queue-tasks").querySelectorAll<HTMLElement>("[data-task]").forEach((el) =>
     el.addEventListener("click", () => {
@@ -265,7 +265,7 @@ function drawPanel(s: QueueState) {
     ? f.waiting_for_charge ? `<b>Survey waiting for charge…</b>` : `<b>Surveying…</b> ${f.found} found so far.`
     : f.placed.length || f.scans
       ? `${f.placed.length} placed (hidden from the planner, white rings) · ${f.found} found by surveys${ls ? `. Last survey: ${ls.found} found, ${ls.not_covered} never under the camera.` : "."}${f.mean_error_m != null ? ` Found positions are ${f.mean_error_m} m off on average.` : ""}`
-      : `Place divots on the map, preview a path over them (or ask the agent to plan a scan), then Fly survey. The camera sees a ${f.camera.footprint_m} m strip and finds every divot that passes under it.`;
+      : `Place hidden targets on the map, preview a path over them (or ask the agent to plan a sweep), then Fly survey. The camera sees a ${f.camera.footprint_m} m strip and finds every target that passes under it.`;
   const e = s.energy;
   $("#queue-model").innerHTML = `<b>Energy model${e.calibrated ? "" : " (uncalibrated placeholders)"}:</b> ${e.cells}S ${fmtInt(e.pack_mah)} mAh, land with ≥ ${e.reserve_pct}% left
     (${fmtInt(e.usable_mah)} mAh per leg), ${e.hover_a} A hover, ${e.cruise_a} A cruise, ×${e.margin} margin: about ${e.hover_minutes_to_reserve} min of hover per leg.

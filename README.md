@@ -1,45 +1,64 @@
 # Drone Mission Planner
 
-An autonomous drone that finds and repairs divots on a golf course and
-recharges itself on a dock between flights, and the mission planner that
-plans and supervises its work. A person picks the areas (on a map or by
-asking the built-in Claude agent) and starts every flight; the drone scans
-for divots, the planner turns them into a repair queue split into
-one-battery legs, and the drone lands on the dock to charge between legs.
+An autonomous data collection platform: a drone that surveys an area again
+and again by itself, swaps the sensor it carries for the job, and recharges
+on a dock between flights, plus the mission planner that plans and
+supervises its work. The motivation is long-term or repetitive survey, where
+sending people out every time is slow, costly or dangerous.
 
-The test course is the front nine of **San Ramon Golf Club** (OSM relation
-[3566976](https://www.openstreetmap.org/relation/3566976)), with the dock at
-the hole 1 back tee (37.733897, -121.929056).
+The demonstration use is **surface-laid mine and IED survey** for a military
+unit: an RGB camera sweep with an object detector flags suspects, the drone
+swaps on the dock to a confirm sensor (a thermal camera, or a mocked
+ground-penetrating radar or magnetometer with simulated readings), revisits
+each suspect, and the planner fuses the readings into a probability per
+location. More sensors on the same spot means more confidence. The drone
+only detects, labels and maps; it never disarms or touches anything. A
+person draws the area and approves every flight.
 
 ## System at a glance
 
 ```mermaid
 flowchart LR
-  OP(["Operator"]) --> APP["Mission planner<br/>web app + Claude agent"]
-  APP <-- "MAVLink over 5.8 GHz<br/>(video down)" --> DRONE["10-inch quad<br/>ArduPilot on Sequre H743 V2<br/>divot sensor stack"]
+  OP(["Operator"]) --> APP["Mission planner<br/>web app + Claude agent<br/>probability map"]
+  APP <-- "MAVLink over 5.8 GHz<br/>(readings, commands)" --> DRONE["10-inch quad<br/>ArduPilot on Sequre H743 V2<br/>downward RGB camera<br/>+ one swappable confirm sensor"]
+  DRONE -- "video down" --> DET["Object detector<br/>on the ground PC"]
+  DET -- "suspects" --> APP
   PILOT(["Safety pilot"]) -. "ELRS 2.4 GHz override" .-> DRONE
-  DOCK["Charging dock"] == "charges between legs" ==> DRONE
+  DOCK["Dock: charging bays<br/>+ sensor modules"] == "charges, swaps sensors" ==> DRONE
   APP <-. "today: MAVLink TCP" .-> SITL["ArduPilot SITL<br/>or built-in sim"]
 ```
 
 - [System overview](docs/system-overview.md): the simplified block diagram,
   for readers who don't need port names (stakeholders, judges, new teammates).
 - [System block diagram](docs/system-block-diagram.md): the technical one,
-  with every flight-controller port, protocol, power rail and the planner's
-  software blocks, plus the open hardware decisions.
+  with every flight-controller port, protocol, data rate and power rail, the
+  sensor module swap design, what each sensor can really detect, and the
+  open decisions.
+- [D13](docs/decisions.md#d13-pivot-to-an-autonomous-survey-platform-with-mine-survey-as-the-demo):
+  why the project pivoted, and the follow-up code work.
 
-**Status (2026-12-01):** the planner, agent, scan, repair queue and charge
-stops run end to end on the built-in sim and on ArduPilot SITL. The airframe
-(Sequre BKLI10 kit, Sequre H743 V2 flight controller, Wyvern Link OpenIPC
-video and telemetry link, 6S pack) is being built and has not flown the
-planner yet. Precision landing on the dock and the repair payload are still
-open.
+The test site is an open field at UC Riverside (two pitches, about
+17,000 m², near 33.978814, -117.319722), with the dock on its south edge.
+See [Site data](docs/concepts/site-data.md).
+
+**Status (2026-12-01):** the planner, agent, simulated sweep (a camera model
+that finds hidden targets), the queue of confirm revisits with charge stops
+all run end to end on the built-in sim and on ArduPilot SITL, at the field.
+They were first built for the project's earlier golf course use case, so
+some code names still say "divot", "scan" and "repair". Area partitioning,
+the probability map, simulated sensor readings and module swaps are not
+built yet. The
+airframe (Sequre BKLI10 kit, Sequre H743 V2 flight controller, Wyvern Link
+OpenIPC video and telemetry link, 6S pack) is being built and has not flown
+the planner yet. The automatic sensor swap and precision landing on the
+dock are the highest risks.
 
 ## The planner
 
-What it does:
+What it does today:
 
-- Satellite map with the OSM fairways, greens, tees, bunkers and hole lines.
+- Satellite map of the field with its numbered survey areas and the
+  buildings and parking lots around it (OSM snapshot).
 - A **3 m grid anchored at the dock** (cell `(i, j)` = `3i..3i+3` m east and
   `3j..3j+3` m north of the dock).
 - Select cells by hand: click to toggle, **Shift+drag** to add a box,
@@ -47,15 +66,15 @@ What it does:
   its what3words address (one cached API call per cell).
 - Selected cells are grouped by **4-connectivity** (cells that share an edge).
   Group numbers stay stable when you edit other groups. Each group shows
-  cells, area, size, holes touched and distance from the dock.
-- **Path preview**: coverage path per group. Curved and dogleg fairways are
-  split into pieces (boustrophedon decomposition) so passes don't fly over
-  the rough, the sweep angle is searched, and pieces and groups are ordered
+  cells, area, size, survey areas touched and distance from the dock.
+- **Path preview**: coverage path per group. Irregular shapes are split
+  into pieces (boustrophedon decomposition) so passes don't fly across gaps
+  or concave corners, the sweep angle is searched, and pieces and groups are ordered
   (nearest neighbor plus 2-opt) for a short route from the dock and back,
   with length and time estimates.
 - **3D view**: 2D / 3D / Chase buttons tilt the map and show the drone at its
   real altitude and attitude, the planned passes at survey altitude and the
-  flown track in 3D, with divots as pins. Satellite shows Google's
+  flown track in 3D, with suspects as pins. Satellite shows Google's
   photorealistic 3D buildings and trees (with a key), Map shows OSM with
   building boxes. A compass shows and resets the bearing.
 - **Dashboard**: every part of the app is a panel you can drag by its tab,
@@ -67,19 +86,20 @@ What it does:
   puts it back. QGroundControl stays the tool for setup and calibration. See
   [Flight dashboard](docs/concepts/dashboard.md).
 - **Agent**: Claude (Haiku by default) with tool calls on top of the planner.
-  "Survey the fairway on hole 4" pans the map, selects the fairway, fills in
-  the stats and draws the path preview.
-- **Task queue with charge stops**: generate fake golf divots as tasks
-  (pending, active, done, failed). The planner splits the queue into legs
+  "Survey the west field" pans the map, selects the area, fills in the stats
+  and draws the path preview.
+- **Confirm queue with charge stops**: suspects are tasks (pending, active,
+  done, failed) that the drone revisits low. The planner splits the queue into legs
   that each fit on one battery by a conservative, configurable energy model
   (placeholders for a 4S 5000 mAh X500-class quad, not calibrated), and the
   drone flies each leg and lands on the dock, which charges it passively
   (simulated) whenever it sits there. The Tasks panel shows every leg's prediction next to what the vehicle
   measured. See [Task queue, legs and charge stops](docs/concepts/task-queue.md).
-- **Survey, then repair**: place hidden divots on the map, fly a survey whose
-  simulated camera finds the ones under its footprint, then repair what it
-  found with the task queue. The agent plans both ("plan a divot scan of
-  hole 1", "plan the repair run"); you start each flight.
+- **Sweep, then confirm**: place hidden targets on the map (simulated
+  surface-laid objects), fly a sweep whose simulated camera finds the ones
+  under its footprint, then revisit each suspect with the queue. The agent
+  plans both ("plan a sweep of the east field", "plan the confirm run"); you
+  start each flight.
 - **Simulated drone**: Fly survey takes off from the dock, flies the preview
   with the camera on, returns and lands, with live telemetry (mode, battery, altitude, speed, heading, GPS)
   over a WebSocket. Abort returns to the dock.
@@ -143,24 +163,25 @@ the backend.
 
 ## Demo script
 
-1. Open the app. The course, dock and hole numbers are on the map.
-2. Click **Survey the fairway on hole 4** (or type it). The map pans to hole
-   4, the fairway cells light up as **two groups** (OSM maps the fairway and
-   the approach to the green as separate shapes with a gap between them),
-   the stats fill in and the passes are drawn.
-3. Ask **"Add hole 5's fairway. What's the total area?"** to show it keeping
-   track of groups.
+1. Open the app. The field, its two numbered survey areas and the dock are
+   on the map.
+2. Click **Survey the west field** (or type it). The map pans to area 1, its
+   cells light up as a group, the stats fill in and the passes are drawn.
+3. Ask **"Add the east field. What's the total area?"** to show it keeping
+   track of groups (two groups: the pitches are about 4 m apart). Ask the
+   agent to plan a sweep of both: it reports that the whole field doesn't
+   fit on one battery by the energy model, but each area does.
 4. Click a few cells or shift-drag a box to show manual editing. Groups
    update and keep their numbers.
 5. Click **Preview path**, then **Fly survey**. Watch the simulated drone fly the
    route and land on the dock.
-6. Open the **Tasks** tab, click **Generate** (20 divots), then **Run queue**.
-   The divots and the planned legs show on the map; the drone flies a leg,
-   lands, charges and flies the next, and the divots turn green as they are
-   done.
-7. Or scan first: **Scatter 10 on hole 1** (or **Place on map**), ask the agent to
-   **plan a divot scan of hole 1**, press **Fly survey**, then ask it to
-   **plan the repair run** and press **Run queue**.
+6. Sweep then confirm: in **Tasks**, **Scatter 10 in area 1** (or **Place on
+   map**) to hide simulated targets, ask the agent to **plan a sweep of the
+   west field**, press **Fly survey**, then ask it to **plan the confirm run**
+   and press **Run queue**. The suspects and the planned legs show on the
+   map; the drone flies a leg, lands, charges and flies the next, and the
+   suspects turn green as they are visited.
+7. Or skip the sweep: **Generate tasks** (20 suspects), then **Run queue**.
 
 ## Fly on ArduPilot SITL
 
@@ -204,7 +225,7 @@ you don't need to open or set up a Linux distro.
    autopilot reports reached. **Abort** switches it to RTL.
 
    Click **3D** (top right of the map) to tilt the view and watch the quad
-   fly at its real altitude over the course, or **Chase** to have the camera
+   fly at its real altitude over the field, or **Chase** to have the camera
    follow it. Right-drag or Ctrl+drag turns and tilts the camera; **2D**
    goes back to the planning view. See
    [3D view](docs/concepts/sitl.md#3d-view).
@@ -234,14 +255,14 @@ and that nothing else is using port 5760.
 ```bash
 docker compose -f sitl/compose.yaml up --build -d     # or SPEEDUP=10 for quick runs
 cd backend
-uv run python -m tools.fly_sitl --hole 2              # flies hole 2's fairway, prints a JSON report
-uv run python -m tools.fly_queue --divots 20 --charge-speedup 600   # a divot task queue in legs with charge stops
+uv run python -m tools.fly_sitl --area 2              # flies the east field, prints a JSON report
+uv run python -m tools.fly_queue --divots 20 --charge-speedup 600   # 20 suspects in legs with charge stops
 SITL_TEST=1 uv run pytest tests/test_sitl_flight.py -s
 ```
 
 CI (`.github/workflows/ci.yml`) does the same on every PR and push to
-`main`: the backend tests, then hole 2 flown on SITL at 10x speed and a
-14-divot task queue flown in legs with charge stops. The SITL
+`main`: the backend tests, then the east field flown on SITL at 10x speed
+and a 24-suspect queue flown in legs with charge stops. The SITL
 image is kept in the GitHub Actions cache, so it only recompiles when
 `sitl/` changes.
 
@@ -255,41 +276,38 @@ airframe uses a 6S pack, so the energy model has to be recalibrated from a
 logged hover. All of these are placeholders until the camera is chosen and
 the airframe's battery use is measured.
 
-## Course data
+## Site data
 
-`backend/app/data/osm_front9.json` is a snapshot of the OSM features near
-holes 1-9, read from the OSM API on 2026-11-08. OSM fairways have no hole
-number, so each fairway is assigned to the hole whose center line runs
-through it the most. When a fairway is turned into cells, every piece is
-kept, including the thin collars around the greens. The outlines cite old Yahoo
-imagery, so check them against the satellite layer and retrace a hole in OSM
-if it is off.
+`backend/app/data/osm_field.json` is a snapshot of the OSM features around
+the field (its two pitches, nearby buildings and parking lots), read from
+the OSM API on 2026-12-01. The pitches are the survey areas. See
+[Site data](docs/concepts/site-data.md).
 
 ## Layout
 
 ```
-backend/   FastAPI app: course model, grid, grouping, planner, agent, sim, w3w cache
-  app/course.py    OSM snapshot -> holes, fairways, greens, tees (local meters)
+backend/   FastAPI app: site model, grid, grouping, planner, agent, sim, w3w cache
+  app/survey_site.py  OSM snapshot -> survey areas, dock, context features (local meters)
   app/geo.py       dock-centered local frame and 3 m cells (mirrored in frontend/src/geo.ts)
   app/planner.py   4-connected groups with stable ids, coverage path planning
   app/state.py     the mission draft: selection, groups, previews, route
   app/agent.py     Claude tool-use loop and tools
   app/sim.py       simulated drone and telemetry
-  app/tasks.py     tasks and fake divots;  app/energy.py  the battery energy model
+  app/tasks.py     tasks and fake suspects;  app/energy.py  the battery energy model
   app/charge_plan.py  split a task queue into one-battery legs with charge stops
   app/vehicle.py   the planner/vehicle boundary (LegMission, VehicleLink)
   app/task_queue.py   fly the legs, update task status, charge between legs
-  app/scan.py      hidden divots you place, and the simulated camera that finds them
+  app/scan.py      hidden targets you place, and the simulated camera that finds them
   app/vitals.py    message log and health checks shared by the sim and SITL
   app/mavlink_mission.py  route -> ArduPilot mission items, MAVLink mission upload
   app/sitl_drone.py       flies the route on ArduPilot SITL (FLIGHT_BACKEND=sitl)
   tools/fly_sitl.py       headless SITL flight with a pass/fail report
-  tools/fly_queue.py      headless SITL task queue with charge stops
+  tools/fly_queue.py      headless SITL suspect queue with charge stops
   tests/           pytest (the agent test uses a scripted client, no API calls)
 frontend/  Vite + TypeScript + MapLibre GL (+ three.js for the 3D view, src/view3d.ts)
   src/layout.ts    dashboard panels (dockview): default layout, save/restore, Panels menu
   src/panels.ts    instrument panels and message log; src/hud.ts the attitude indicator
-  src/tasks.ts     the Tasks panel and the divot and leg map layers
+  src/tasks.ts     the Tasks panel and the suspect and leg map layers
 sitl/      ArduPilot SITL in Docker (Dockerfile, compose.yaml, start script, parameters)
 ```
 
@@ -299,15 +317,21 @@ Run the tests with `cd backend && uv run pytest`.
 
 The system block diagrams ([overview](docs/system-overview.md),
 [technical](docs/system-block-diagram.md)), concept explanations (the grid,
-coverage path planning and boustrophedon decomposition, course data, the
+coverage path planning and boustrophedon decomposition, site data, the
 agent, SITL, the task queue) and a design decision log are in
 [`docs/`](docs/README.md).
 
 ## Not done yet
 
-Brush selection, the agent's `select_box` tool, charge stops for survey
-routes (the task queue has them; the Fly button doesn't), saved missions, and
-Docker for the planner itself. On the hardware side: flying the planner on
-the real drone over the Wyvern Link, precision landing and real charging on
-the dock, and the repair payload. See
-[Open items](docs/system-block-diagram.md#open-items).
+The survey redesign's planner work: area partitioning into one-battery
+sub-areas, simulated confirm-sensor readings, fusion and the probability
+map, sensor choice and module swap missions, the detector bridge, and
+renaming the remaining "divot" code names. The full list is under
+[D13](docs/decisions.md#d13-pivot-to-an-autonomous-survey-platform-with-mine-survey-as-the-demo).
+
+Also: brush selection, the agent's `select_box` tool, charge stops for
+survey routes (the task queue has them; the Fly button doesn't), saved
+missions, and Docker for the planner itself. On the hardware side: flying
+the planner on the real drone over the Wyvern Link, precision landing and
+real charging on the dock, the module latch and bays, and the thermal
+module. See [Open items](docs/system-block-diagram.md#open-items).

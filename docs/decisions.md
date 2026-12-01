@@ -47,7 +47,7 @@ and a separate job).
 
 **Revisit if** the OSM outlines are wrong in ways that affect a survey, or
 once we have our own orthomosaics to trace from.
-See [course data](concepts/course-data.md).
+See [site data](concepts/site-data.md) (the course data page until 2026-12-01).
 
 ---
 
@@ -341,3 +341,121 @@ waited even when the pack had plenty).
 **Revisit if** a real dock reports its own charge (then the charger only
 reads it), or surveys need a camera-off mode (for example to test flight
 without detection).
+
+---
+
+## D13. Pivot to an autonomous survey platform, with mine survey as the demo
+
+**Status:** accepted (2026-12-01)
+
+**Decision.** The project stops being a golf divot finder and repairer. It
+becomes an autonomous data collection platform for long-term or repetitive
+survey: plan an area, sweep it, swap to the sensor a suspect needs, confirm,
+map, recharge, repeat. The demonstration use is surface-laid mine and IED
+survey for a military unit, labeling and mapping only. Specifically:
+
+- The RGB sweep uses the VTX's camera, always on board, and the object
+  detector runs on the ground PC from the video downlink. Nothing on the
+  drone runs a model; the Wio Lite AI is a translation layer to MAVLink.
+- Confirm sensors are swappable modules, one at a time: a real thermal
+  camera, and a mock ground-penetrating radar and magnetometer with
+  simulated readings. 3D lidar is a nice-to-have, not funded.
+- Modules send readings, not images, over MAVLink; raw frames stay on the
+  module.
+- The drone swaps modules itself by landing on dock bays and using a
+  latch. Planner-prompted manual swap is the fallback.
+- The planner fuses readings into a per-suspect probability (log-odds with
+  measured likelihoods). Swept areas with nothing found are never shown as
+  cleared.
+- The user draws an area and the planner splits it into one-battery
+  sub-areas.
+- Precision landing uses QR-style fiducial tags on the dock bays, seen by
+  the downward camera. No RTK (keeps the cost per drone down), so suspects
+  are re-acquired visually on confirm runs and reported with about 2 m
+  uncertainty.
+- The module connector and latch interface are an open standard, so users
+  can build their own tools.
+- The test site is an open field at 33.978814, -117.319722 (Riverside,
+  California), replacing the golf course.
+
+**Why.** mj, 2026-12-01. Reviewers kept asking what the project is for.
+Surface-laid mines are a real problem that drones with cameras handle well
+today, and below-surface detection with any one sensor gives many false
+positives, which is why fusing several sensors on the same spot is the
+point. A smaller drone carrying one heavy sensor at a time is cheaper than
+one carrying all of them. Keeping the platform general, with mines as the
+example, answers "what for" without tying the work to one industry. The
+existing scan, task queue and charge stop code maps onto sweep, confirm and
+recharge almost one to one.
+
+**Alternatives.** Keep golf divots (dropped: weak purpose). Physical mine
+clearance or marking from the drone (rejected: unsafe, out of scope).
+Carry every sensor at once on a larger drone (more expensive, shorter
+flights). Manual module swaps only (simpler, but not autonomous; kept as
+the fallback). Run detection on board (the Wio Lite AI is too small, and it
+would need images over a link that can't carry them).
+
+**Revisit if** the automatic swap isn't reliable in time for the demo (fall
+back to planner-prompted manual swap), or the video downlink can't support
+detection (record on board and detect after landing).
+
+**Follow-up code work (proposed, not started):**
+
+1. Area partitioning: draw a polygon, split the coverage route into
+   one-battery sub-areas with route-first, split-second (as in D10), with
+   the transit to and from the dock counted and the chosen module's weight
+   in the energy model. Show each sub-area on the map.
+2. Rename the domain: divots to suspects, scan to sweep, repair to confirm.
+   Done for the test site (D14) and for user-facing text; code names still
+   say divot, scan and repair.
+3. Simulated sensor readings: hidden props with a type, depth and metal
+   content; a noise model per sensor that gives readings by distance and
+   height; false-positive clutter. Feed them through the same path as real
+   MAVLink readings.
+4. Fusion and the probability map: per-suspect log-odds, likelihood tables
+   per sensor, a map layer with probability, sensor count and swept area,
+   and GeoJSON and Cursor on Target export.
+5. Sensor choice: pick the next module for each suspect (by expected
+   information, weight, time of day for thermal) and group suspects by
+   module into confirm legs.
+6. Module swap missions: bays in the dock model, the gripper commands, the
+   latched-module check before takeoff, per-module energy, and the manual
+   swap prompt fallback.
+7. Confirm leg mission items: descend to a sensor's height with the lidar,
+   fly a small search pattern around the suspect, hold, climb back.
+8. Detector bridge: read the ground station's RTP video, run the detector,
+   timestamp detections, project them to the ground with the pose at frame
+   time, and create suspects. Lower the sweep altitude setting.
+9. Agent tools: `plan_sweep`, `plan_confirm`, and reading the probability
+   map. It still never starts a flight.
+
+---
+
+## D14. Test site: an open field at UC Riverside, as numbered survey areas
+
+**Status:** accepted (2026-12-01)
+
+**Decision.** The planner's test site moves from the golf course to an open
+field at UC Riverside (mj's pick, near 33.978814, -117.319722). The field's
+two OSM pitches become survey areas 1 (west field) and 2 (east field), and
+holes, fairways, greens and tees are gone from the code, the agent's tools
+and the map. The dock sits on the field's south edge where the pitches meet
+(33.978270, -117.319120, ground at about 345 m), and SITL starts there.
+User-facing text says sweep, suspects and confirm; code names keep divot,
+scan and repair for now.
+
+**Why.** The golf course no longer fits the purpose (D13), and the field is
+where the team can actually fly. Numbered areas are the simplest thing the
+agent and the tools can name, and they are what area partitioning will
+produce later.
+
+**Alternatives.** Keep the course as a second site behind a setting (more
+code paths for no demo value). Hand-trace the field instead of using OSM
+(more exact edges, slower, and the pitches are already mapped). Put the
+dock at mj's point, which is the middle of the west pitch (it would sit
+inside the area being surveyed).
+
+**Revisit if** the team flies somewhere else (change the snapshot, the dock
+constants and `HOME_LOC` together), or area partitioning lands (then areas
+come from the user's drawing, not only from OSM).
+See [site data](concepts/site-data.md).

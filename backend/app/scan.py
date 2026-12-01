@@ -29,7 +29,7 @@ from dataclasses import asdict, dataclass
 from shapely.geometry import LineString, Point
 
 from . import planner, vitals
-from .course import Course
+from .survey_site import Site
 from .energy import estimate_leg
 
 POS_ERR_M = float(os.getenv("SCAN_POS_ERR_M", "0.5"))  # 1-sigma error of the detected position, per axis
@@ -49,13 +49,13 @@ class Placed:
     id: str
     x: float
     y: float
-    hole: int | None
+    area: int | None
     found_task: str | None = None  # the task a scan created for it
     found_error_m: float | None = None  # detected position vs. the real one
     seen: bool = False  # was under the camera during a scan
 
-    def to_json(self, course: Course) -> dict:
-        lon, lat = course.frame.to_lonlat(self.x, self.y)
+    def to_json(self, site: Site) -> dict:
+        lon, lat = site.frame.to_lonlat(self.x, self.y)
         d = asdict(self)
         d.update(x=round(self.x, 2), y=round(self.y, 2), lon=lon, lat=lat)
         if d["found_error_m"] is not None:
@@ -66,8 +66,8 @@ class Placed:
 class DivotField:
     """The placed divots and the scanner that looks for them."""
 
-    def __init__(self, course: Course, queue, link, seed: int | None = None) -> None:
-        self.course = course
+    def __init__(self, site: Site, queue, link, seed: int | None = None) -> None:
+        self.site = site
         self.queue = queue  # task_queue.TaskQueue
         self.link = link
         self.rng = random.Random(seed)
@@ -81,24 +81,20 @@ class DivotField:
         self._task: asyncio.Task | None = None
 
     # -- placing ---------------------------------------------------------------------
-    def _hole_at(self, x: float, y: float) -> int | None:
-        p = Point(x, y)
-        return next((h for h, hole in self.course.holes.items() if hole.fairway is not None and hole.fairway.contains(p)), None)
-
     def add(self, points_xy: list[tuple[float, float]]) -> list[Placed]:
         out = []
         for x, y in points_xy:
-            d = Placed(f"P{self._next:02d}", x, y, self._hole_at(x, y))
+            d = Placed(f"P{self._next:02d}", x, y, self.site.area_at(x, y))
             self._next += 1
             self.placed[d.id] = d
             out.append(d)
         self.queue._changed()
         return out
 
-    def scatter(self, count: int, holes: list[int] | None = None, seed: int | None = None) -> list[Placed]:
+    def scatter(self, count: int, areas: list[int] | None = None, seed: int | None = None) -> list[Placed]:
         from .tasks import generate_divots
 
-        pts = generate_divots(self.course, count, holes, seed)
+        pts = generate_divots(self.site, count, areas, seed)
         return self.add([(t.x, t.y) for t in pts])
 
     def remove(self, ids: list[str]) -> None:
@@ -132,7 +128,7 @@ class DivotField:
         last: tuple[float, float] | None = None
         alt_min = MIN_ALT_FRAC * planner.ALTITUDE_M
         started = False
-        frame = self.course.frame
+        frame = self.site.frame
         try:
             # The dock charges passively; wait only if the pack is short of this flight plus the reserve.
             model = self.queue.model
@@ -169,11 +165,11 @@ class DivotField:
                             d.seen = True
                             tx = d.x + self.rng.gauss(0, POS_ERR_M)
                             ty = d.y + self.rng.gauss(0, POS_ERR_M)
-                            task = self.queue.add_found(tx, ty, d.hole, note=f"Found by survey {self.scan_count}")
+                            task = self.queue.add_found(tx, ty, d.area, note=f"Found by survey {self.scan_count}")
                             d.found_task = task.id
                             d.found_error_m = math.dist((tx, ty), (d.x, d.y))
                             found.append(d.id)
-                            self._log(f"Survey: divot found near hole {d.hole or '?'} ({task.id})")
+                            self._log(f"Survey: suspect found in area {d.area or '?'} ({task.id})")
                     last = here
                 else:
                     last = None
@@ -211,7 +207,7 @@ class DivotField:
             self._found(d)
         errs = [d.found_error_m for d in ps if d.found_error_m is not None]
         return {
-            "placed": [d.to_json(self.course) for d in ps],
+            "placed": [d.to_json(self.site) for d in ps],
             "scanning": self.scanning,
             "waiting_for_charge": self.waiting,
             "scans": self.scan_count,
