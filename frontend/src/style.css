@@ -137,6 +137,8 @@ button.ghost { background: transparent; color: var(--text); border: 1px solid va
 button.danger { background: var(--danger); color: #2a0707; }
 button.small { padding: 3px 8px; font-size: 12px; }
 .row { display: flex; gap: 8px; margin-top: 10px; }
+/* Fly and Abort sit at the top of the Flight panel so they stay visible in the short bottom strip. */
+.flight-actions { margin: 0 0 10px; align-items: center; flex-wrap: wrap; }
 
 #chat-section { display: flex; flex-direction: column; }
 #chat-log { flex: 1; min-height: 60px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
@@ -146,6 +148,7 @@ button.small { padding: 3px 8px; font-size: 12px; }
 .msg .tools { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .tool { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: #0b1324; border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; color: #a5f3fc; }
 .tool.bad { color: var(--danger); }
+.chat-fly-row { margin-top: 8px; }
 .usage { font-size: 11px; color: var(--muted); margin-top: 4px; }
 .typing { color: var(--muted); }
 #suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 8px; }

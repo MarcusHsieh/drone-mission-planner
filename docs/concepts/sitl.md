@@ -81,6 +81,13 @@ reached, in order, and the vehicle landed and disarmed within 3 m of the
 dock. Start SITL with `SPEEDUP=10` to run a test in about a tenth of the
 flight time.
 
+**Speed.** SITL's speed comes from `SPEEDUP` when the container starts
+(default 1, real time). The planner's `SIM_SPEEDUP`, when set in
+`backend/.env` or the environment, is also sent to SITL as its `SIM_SPEEDUP`
+parameter each time the planner connects, and wins over `SPEEDUP`. The
+Flight panel shows the speedup it measures. Dock charging is separate:
+`CHARGE_SPEEDUP`.
+
 **Visual demo (Windows).** See [Fly on ArduPilot SITL](../../README.md#fly-on-ardupilot-sitl)
 in the main README. SITL runs in Docker Desktop, the planner runs as usual,
 and the drone is drawn on the planner's own map. A ground control station

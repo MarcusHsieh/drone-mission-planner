@@ -48,7 +48,12 @@ export interface MissionState {
 
 export interface AgentReply {
   reply: string;
-  actions: ({ type: "focus"; bounds: [number, number, number, number] } | { type: "preview"; group_ids: number[] })[];
+  actions: (
+    | { type: "focus"; bounds: [number, number, number, number] }
+    | { type: "preview"; group_ids: number[] }
+    // The agent can't fly: this only shows a Fly button under its reply for the user to press.
+    | { type: "offer_fly"; what: "sweep" | "confirm" }
+  )[];
   tool_calls: { name: string; input: Record<string, unknown>; ok: boolean; error?: string | null }[];
   usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; calls: number };
   model: string;

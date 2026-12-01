@@ -318,6 +318,13 @@ with measured detection rates), or flights need to start unattended (then
 decide who is in control and how a person can stop it).
 See [Task queue, legs and charge stops](concepts/task-queue.md#scan-then-repair).
 
+**Update (2026-12-01).** The agent can now *offer* a flight: after it plans a
+sweep that fits one battery or a confirm run, the chat shows a **Fly sweep**
+or **Fly confirm run** button under its reply (mj's ask, to plan and launch
+in one place). The person still presses it; it does exactly what Fly or Run
+queue does, and only the newest offer is live. See
+[Agent](concepts/agent.md#our-choices-and-limits).
+
 ## D12. One survey flight, and passive charging on the dock
 
 **Status:** accepted (2026-11-24)
@@ -341,6 +348,12 @@ waited even when the pack had plenty).
 **Revisit if** a real dock reports its own charge (then the charger only
 reads it), or surveys need a camera-off mode (for example to test flight
 without detection).
+
+**Update (2026-12-01).** The button is now just **Fly**, and the one kind of
+coverage flight is called a **sweep** everywhere in the UI (mj: there is no
+reason to fly a coverage path without looking for suspects). The Flight
+panel moved to the bottom strip, right of Messages, so the agent chat gets
+the full height on the right.
 
 ---
 

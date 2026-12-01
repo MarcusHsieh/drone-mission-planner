@@ -34,7 +34,7 @@ export const PANELS: PanelDef[] = [
 ];
 
 // Bump when PANELS or the default layout changes enough that old saved layouts should be dropped.
-const STORAGE_KEY = "dmp.dashboard.layout.v2";
+const STORAGE_KEY = "dmp.dashboard.layout.v3";
 
 const store = () => document.getElementById("panel-store")!;
 const bodyOf = (id: string) => document.querySelector<HTMLElement>(`[data-panel="${id}"]`);
@@ -111,14 +111,14 @@ export class Dashboard {
   private defaultLayout(): void {
     const add = (id: string, position?: Parameters<DockviewApi["addPanel"]>[0]["position"], size?: { initialWidth?: number; initialHeight?: number }) =>
       this.api.addPanel({ id, component: id, title: PANELS.find((d) => d.id === id)!.title, position, ...size });
-    // Map on the left; planning (agent and selection as tabs) and the flight
-    // controls on the right; flight instruments in a strip along the bottom,
-    // the way a ground station lays them out.
+    // Map on the left; planning (agent, selection and tasks as tabs) on the
+    // right with the full height for the chat; flight instruments and the
+    // flight controls in a strip along the bottom, the way a ground station
+    // lays them out.
     add("map");
     add("agent", { referencePanel: "map", direction: "right" }, { initialWidth: 410 });
     add("selection", { referencePanel: "agent", direction: "within" });
     add("tasks", { referencePanel: "agent", direction: "within" });
-    add("flight", { referencePanel: "agent", direction: "below" });
     // The instrument strip spans the full width so each panel gets room.
     add("hud", { direction: "below" }, { initialHeight: 270 });
     add("battery", { referencePanel: "hud", direction: "right" });
@@ -127,14 +127,20 @@ export class Dashboard {
     add("health", { referencePanel: "gps", direction: "right" });
     add("link", { referencePanel: "health", direction: "within" });
     add("messages", { referencePanel: "health", direction: "right" });
+    add("flight", { referencePanel: "messages", direction: "right" });
     // Show the first tab of each tabbed group.
     this.api.getPanel("gps")?.api.setActive();
     this.api.getPanel("health")?.api.setActive();
     this.api.getPanel("agent")?.api.setActive();
     this.api.getPanel("map")?.api.setActive();
-    // Give the message log a bit more room than the number panels.
+    // Share the bottom strip: the message log and the flight controls get a
+    // bit more room than the number panels. Set left to right; the last
+    // panel (flight) takes what is left.
     const w = this.api.width;
-    if (w > 1100) this.api.getPanel("messages")?.group.api.setSize({ width: Math.round(w * 0.27) });
+    if (w > 1100) {
+      const shares: [string, number][] = [["hud", 0.17], ["battery", 0.15], ["gps", 0.15], ["health", 0.15], ["messages", 0.2]];
+      for (const [id, f] of shares) this.api.getPanel(id)?.group.api.setSize({ width: Math.round(w * f) });
+    }
   }
 
   private restore(): boolean {

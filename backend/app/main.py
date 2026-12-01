@@ -188,7 +188,7 @@ class PlacedReq(BaseModel):
 @app.post("/api/field/divots")
 def field_divots(req: PlacedReq) -> dict:
     if field.scanning:
-        raise HTTPException(409, "A survey is flying. Wait for it to land.")
+        raise HTTPException(409, "A sweep is flying. Wait for it to land.")
     if req.op == "add":
         field.add([site.frame.to_xy(lon, lat) for lon, lat in req.points])
     elif req.op == "remove":
@@ -224,7 +224,7 @@ def queue_clear() -> dict:
 @app.post("/api/queue/run")
 async def queue_run() -> dict:
     if field.scanning:
-        raise HTTPException(409, "A survey is flying. Run the queue after it lands.")
+        raise HTTPException(409, "A sweep is flying. Run the queue after it lands.")
     try:
         tasks.start()
     except RuntimeError as e:
@@ -243,7 +243,7 @@ async def queue_abort() -> dict:
 
 @app.post("/api/fly")
 async def fly() -> dict:
-    """Fly the previewed path as a survey: the camera is always on and finds
+    """Fly the previewed path as a sweep: the camera is always on and finds
     any placed divots under it (scan.py). It waits on the dock only if the
     pack is short of this flight plus the reserve."""
     if tasks.running:

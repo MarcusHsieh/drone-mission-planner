@@ -168,7 +168,7 @@ class DroneSim:
         """Fly a survey route (dock -> points -> dock) at survey altitude."""
         inner = waypoints[1:-1] if len(waypoints) > 2 else waypoints[1:]
         leg = LegMission(0, [LegWaypoint(x, y, ALT_M) for x, y in inner], ALT_M, self.energy.cruise_ms)
-        self._begin(leg, sum(math.dist(a, b) for a, b in zip(waypoints, waypoints[1:])), "Surveying")
+        self._begin(leg, sum(math.dist(a, b) for a, b in zip(waypoints, waypoints[1:])), "Sweeping")
 
     def start_leg(self, leg: LegMission) -> None:
         pts = [(0.0, 0.0)] + [(w.x, w.y) for w in leg.waypoints] + [(0.0, 0.0)]

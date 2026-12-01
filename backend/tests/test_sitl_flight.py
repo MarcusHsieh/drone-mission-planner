@@ -5,7 +5,8 @@ Start SITL first (see docs/concepts/sitl.md), then:
     SITL_TEST=1 uv run pytest tests/test_sitl_flight.py -s
 
 SITL_CONNECTION picks the port (default tcp:127.0.0.1:5760). Running SITL
-with SPEEDUP=10 makes this take about a minute.
+with SPEEDUP=10, or setting SIM_SPEEDUP=10 for the planner (it sets SITL's
+SIM_SPEEDUP parameter on connect), makes this take about a minute.
 """
 
 import os
@@ -28,3 +29,6 @@ def test_fly_east_field_on_sitl():
     # The track stays near the planned lines. Copter rounds corners a little.
     assert r["max_deviation_m"] < 8.0
     assert r["flown_m"] >= 0.9 * r["route_m"]
+    if config.SIM_SPEEDUP_SET:
+        # The planner asked SITL for this speed on connect; CI starts SITL at 1x to check it took.
+        assert r["speedup"] >= 0.6 * config.SIM_SPEEDUP, r["speedup"]

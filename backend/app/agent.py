@@ -44,7 +44,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "clear_selection",
-        "description": "Remove every selected cell (and every path preview). Use when the user wants to start over or survey something instead of the current selection.",
+        "description": "Remove every selected cell (and every path preview). Use when the user wants to start over or sweep something else instead of the current selection.",
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -70,7 +70,7 @@ TOOLS: list[dict[str, Any]] = [
             "Plan a sweep (scan run) that looks for suspect objects: replaces the selection with the given survey areas, "
             "plans the coverage path, focuses the map, and estimates the energy against one battery. Returns the "
             "route, whether it fits on one battery, and the estimate per area so you can split a scan that doesn't "
-            "fit. The user starts the scan with the Fly survey button."
+            "fit. When it fits, a Fly button appears under your reply; only the user can press it."
         ),
         "input_schema": {
             "type": "object",
@@ -93,7 +93,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Re-plan the confirm run (a low revisit of each suspect) for every pending task: legs that each fit on one battery, with charge stops "
             "between them. Returns the legs (tasks, distance, time, predicted mAh, battery on landing, charge after) "
-            "and the total. The user starts it with Run queue."
+            "and the total. A Fly button for the confirm run appears under your reply; only the user can press it."
         ),
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
@@ -116,7 +116,7 @@ def system_prompt(site: Site) -> str:
     )
     return f"""You are the mission-planning assistant in a drone survey app. The site is {site.name}.
 The drone docks and charges on the south edge of the field. The map shows a 3 m grid anchored at the dock.
-The user selects grid cells to survey; connected cells form numbered groups (Group 1, Group 2, ...).
+The user selects grid cells to sweep; connected cells form numbered groups (Group 1, Group 2, ...).
 
 Survey areas:
 {areas}
@@ -124,15 +124,15 @@ Survey areas:
 
 How to work:
 - Act through the tools. Never invent coordinates, areas, distances or times; quote the numbers tools return.
-- For a request like "survey the west field": select_area for that area, focus_map on it, then preview_path, then reply.
-- "Add" means keep the existing selection. A new survey request that doesn't say "add" or "also" replaces it: call clear_selection first.
+- For a request like "select the west field": select_area for that area, focus_map on it, then preview_path, then reply.
+- "Add" means keep the existing selection. A new request that doesn't say "add" or "also" replaces it: call clear_selection first.
 - If a request is ambiguous or not possible (an area that doesn't exist), say so instead of guessing.
-- Flights are started by the user with the Fly button; you cannot fly the drone.
+- Flights are started by the user: you cannot fly the drone. After plan_scan (when it fits one battery), preview_path or plan_confirm, the app shows a Fly button under your reply. Mention it in one short phrase ("press Fly when ready"); never say a flight has started.
 
 Sweep and confirm (the Tasks panel). The use case is surface-laid mine survey: the drone only detects and maps, it never touches anything.
 - The user places hidden targets on the map (simulated surface-laid objects). Their positions are hidden from you and from the planner until a sweep finds them.
-- A sweep flies a coverage path with the camera on. For "sweep the east field" or "scan the east field" call plan_scan. If it doesn't fit on one battery, say so and offer separate scans (use per_area to group areas that fit). The user presses Fly survey.
-- Found objects become suspects (pending tasks). For "confirm what we found" call plan_confirm and report the legs and charge stops. The user presses Run queue.
+- A sweep (the only kind of coverage flight) flies a coverage path with the camera on. For "sweep the east field", "survey the east field" or "scan the east field" call plan_scan. If it doesn't fit on one battery, say so and offer separate scans (use per_area to group areas that fit). The user presses Fly.
+- Found objects become suspects (pending tasks). For "confirm what we found" call plan_confirm and report the legs and charge stops. The user presses Fly (or Run queue in the Tasks panel).
 - Use get_tasks for status. Battery numbers come from an uncalibrated placeholder model; call them estimates.
 
 Reply in plain text, 1 to 3 short sentences, using the numbers from the tools (area in m2, path length in m, time in minutes and seconds)."""
@@ -205,14 +205,23 @@ class Agent:
             if self.tasks.running:
                 return {"error": "The queue is already running."}
             self.tasks.replan()
-            return self._tasks_brief()
+            brief = self._tasks_brief()
+            if brief.get("legs"):
+                actions.append({"type": "offer_fly", "what": "confirm"})
+            return brief
         if name == "preview_path":
             ids = args.get("group_ids") or None
             done = self.state.preview(ids)
             if not done:
                 return {"error": "No matching groups to preview. Select cells first."}
             actions.append({"type": "preview", "group_ids": done})
-            return {"previewed": done, **self._groups_brief()}
+            out = {"previewed": done, **self._groups_brief()}
+            fits = self._sweep_fits()
+            if fits is False:
+                out["fits_one_battery"] = False
+            else:
+                actions.append({"type": "offer_fly", "what": "sweep"})
+            return out
         return {"error": f"Unknown tool {name}"}
 
     def _plan_scan(self, args: dict, actions: list[dict]) -> dict:
@@ -256,9 +265,19 @@ class Agent:
                 per_area=per_area,
                 note="Scans fly as one flight with no charge stops. Energy is an uncalibrated estimate.",
             )
+        if out.get("fits_one_battery", True):
+            actions.append({"type": "offer_fly", "what": "sweep"})
         if self.field is not None:
             out["camera_footprint_m"] = self.field.snapshot()["camera"]["footprint_m"]
         return out
+
+    def _sweep_fits(self) -> bool | None:
+        """Whether the previewed route fits on one battery (None without an energy model)."""
+        model = self.tasks.model if self.tasks is not None else None
+        route = self.state.route()
+        if model is None or not route:
+            return None
+        return estimate_leg(model, route["waypoints"][1:-1], 0.0, model.cruise_alt_m).mah <= model.usable_mah
 
     def _area_ids(self, raw) -> tuple[list[int], dict | None]:
         ids = sorted({int(a) for a in (raw or [])})

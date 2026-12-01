@@ -62,7 +62,7 @@
         <div id="chat-log"></div>
         <div id="suggestions"></div>
         <form id="chat-form">
-          <input id="chat-input" autocomplete="off" placeholder="Ask the agent, e.g. survey the west field" />
+          <input id="chat-input" autocomplete="off" placeholder="Ask the agent, e.g. sweep the east field" />
           <button type="submit" id="chat-send">Send</button>
         </form>
       </div>
@@ -78,12 +78,12 @@
       </div>
 
       <div data-panel="flight" class="panel-body pad">
-        <div class="panel-sub"><span class="chip warn" id="drone-chip">Simulated</span></div>
-        <div id="drone"></div>
-        <div class="row">
-          <button id="btn-fly" title="Fly the previewed path with the camera on. Any hidden targets that pass under it become suspects.">Fly survey</button>
+        <div class="row flight-actions">
+          <span class="chip warn" id="drone-chip">Simulated</span>
+          <button id="btn-fly" title="Sweep: fly the previewed path with the camera on. Any hidden targets that pass under it become suspects.">Fly</button>
           <button id="btn-abort" class="danger">Abort (return to dock)</button>
         </div>
+        <div id="drone"></div>
       </div>
 
       <div data-panel="tasks" class="panel-body pad" id="tasks-panel">
@@ -94,7 +94,7 @@
           <button id="btn-placed-clear" class="small ghost">Clear placed</button>
         </div>
         <div id="field-status" class="muted small"></div>
-        <div class="panel-sub" style="margin-top:12px">Or skip the survey</div>
+        <div class="panel-sub" style="margin-top:12px">Or skip the sweep</div>
         <div class="row tasks-gen">
           <label>Suspects <input id="divot-count" type="number" min="1" max="200" value="20" /></label>
           <label title="Comma-separated area numbers, or empty for every area">Areas <input id="divot-areas" placeholder="all" value="1" /></label>

@@ -13,7 +13,7 @@ const PALETTE = ["#22d3ee", "#f472b6", "#facc15", "#a78bfa", "#fb923c", "#4ade80
 const groupColor = (id: number) => PALETTE[(id - 1) % PALETTE.length];
 
 const SUGGESTIONS = [
-  "Survey the west field",
+  "Select the west field",
   "Add the east field. What's the total area?",
   "Plan a sweep of the east field",
   "Plan the confirm run for what we found",
@@ -376,6 +376,52 @@ function addChat(role: "user" | "agent" | "error", html: string) {
   return el;
 }
 
+// A Fly button the agent offered under its reply. The agent can't start a
+// flight: this does exactly what the Fly (sweep) or Run queue (confirm run)
+// button does, and only when the user presses it. Only the newest offer is
+// live, so an old button can't fly a plan that has changed since.
+let flyOffer: { btn: HTMLButtonElement; target: string; used: boolean } | null = null;
+
+function offerFly(msg: HTMLElement, what: "sweep" | "confirm") {
+  if (flyOffer) retireFlyOffer();
+  const target = what === "sweep" ? "#btn-fly" : "#btn-queue-run";
+  const btn = document.createElement("button");
+  btn.className = "chat-fly";
+  btn.textContent = what === "sweep" ? "Fly sweep" : "Fly confirm run";
+  btn.title = what === "sweep"
+    ? "Fly the previewed sweep now (same as Fly in the Flight panel)"
+    : "Fly the confirm run now, with its charge stops (same as Run queue in the Tasks panel)";
+  const offer = { btn, target, used: false };
+  btn.addEventListener("click", () => {
+    const t = $<HTMLButtonElement>(target);
+    if (t.disabled) {
+      toast(what === "sweep" ? "Can't fly the sweep right now: a flight is running or nothing is previewed." : "Can't fly the confirm run right now: it's running or nothing is pending.");
+      return;
+    }
+    offer.used = true;
+    btn.disabled = true;
+    btn.textContent = what === "sweep" ? "Sweep started" : "Confirm run started";
+    t.click();
+  });
+  const row = document.createElement("div");
+  row.className = "chat-fly-row";
+  row.appendChild(btn);
+  msg.appendChild(row);
+  flyOffer = offer;
+  syncFlyOffer();
+}
+
+function retireFlyOffer() {
+  if (!flyOffer) return;
+  flyOffer.btn.disabled = true;
+  if (!flyOffer.used) flyOffer.btn.title = "This plan was replaced by a newer one";
+  flyOffer = null;
+}
+
+function syncFlyOffer() {
+  if (flyOffer && !flyOffer.used) flyOffer.btn.disabled = $<HTMLButtonElement>(flyOffer.target).disabled;
+}
+
 function describeTool(t: AgentReply["tool_calls"][number]): string {
   const a = t.input as Record<string, unknown>;
   const args = Object.entries(a).map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(",") : v}`).join(" ");
@@ -397,6 +443,8 @@ async function sendChat(text: string) {
     renderState(r.state);
     const cost = r.usage.input_tokens + r.usage.output_tokens;
     pending.innerHTML = `${esc(r.reply)}${r.tool_calls.length ? `<div class="tools">${r.tool_calls.map(describeTool).join("")}</div>` : ""}<div class="usage">${esc(r.model)} · ${r.usage.calls} call${r.usage.calls === 1 ? "" : "s"} · ${fmtInt(cost)} tokens</div>`;
+    const offers = r.actions.filter((x): x is Extract<typeof x, { type: "offer_fly" }> => x.type === "offer_fly");
+    if (offers.length) offerFly(pending, offers[offers.length - 1].what);
   } catch (e) {
     pending.className = "msg error";
     pending.textContent = (e as Error).message;
@@ -407,6 +455,7 @@ async function sendChat(text: string) {
 }
 
 function setupChat() {
+  document.addEventListener("task-buttons", syncFlyOffer);
   $("#chat-form").addEventListener("submit", (e) => {
     e.preventDefault();
     sendChat($<HTMLInputElement>("#chat-input").value);
@@ -424,6 +473,7 @@ function setupChat() {
   reset.textContent = "New conversation";
   reset.addEventListener("click", async () => {
     await api.chatReset();
+    retireFlyOffer();
     $("#chat-log").innerHTML = "";
     addChat("agent", "New conversation. The selection on the map is unchanged.");
   });
@@ -431,7 +481,7 @@ function setupChat() {
   if (!site.agent.configured) {
     addChat("error", "The agent is off: add ANTHROPIC_API_KEY to backend/.env and restart the backend. Manual selection still works.");
   } else {
-    addChat("agent", `Hi! Ask me to survey part of the field, for example “survey the west field”.`);
+    addChat("agent", `Hi! Ask me to plan a sweep, for example “sweep the east field”. When a plan is ready I’ll put a Fly button here; the drone only takes off when you press it.`);
   }
 }
 
@@ -489,6 +539,7 @@ function updateButtons() {
   $<HTMLButtonElement>("#btn-fly").disabled = flying || !state?.route || queueRunning();
   $<HTMLButtonElement>("#btn-abort").disabled = !flying && !surveyWaiting();
   refreshTaskButtons();
+  syncFlyOffer();
 }
 
 function setupButtons() {

@@ -265,10 +265,10 @@ function drawPanel(s: QueueState) {
   const f = s.field;
   const ls = f.last_scan;
   $("#field-status").innerHTML = f.scanning
-    ? f.waiting_for_charge ? `<b>Survey waiting for charge…</b>` : `<b>Surveying…</b> ${f.found} found so far.`
+    ? f.waiting_for_charge ? `<b>Sweep waiting for charge…</b>` : `<b>Sweeping…</b> ${f.found} found so far.`
     : f.placed.length || f.scans
-      ? `${f.placed.length} placed (hidden from the planner, white rings) · ${f.found} found by surveys${ls ? `. Last survey: ${ls.found} found, ${ls.not_covered} never under the camera.` : "."}${f.mean_error_m != null ? ` Found positions are ${f.mean_error_m} m off on average.` : ""}`
-      : `Place hidden targets on the map, preview a path over them (or ask the agent to plan a sweep), then Fly survey. The camera sees a ${f.camera.footprint_m} m strip and finds every target that passes under it.`;
+      ? `${f.placed.length} placed (hidden from the planner, white rings) · ${f.found} found by sweeps${ls ? `. Last sweep: ${ls.found} found, ${ls.not_covered} never under the camera.` : "."}${f.mean_error_m != null ? ` Found positions are ${f.mean_error_m} m off on average.` : ""}`
+      : `Place hidden targets on the map, preview a path over them (or ask the agent to plan a sweep), then press Fly. The camera sees a ${f.camera.footprint_m} m strip and finds every target that passes under it.`;
   const e = s.energy;
   $("#queue-model").innerHTML = `<b>Energy model${e.calibrated ? "" : " (uncalibrated placeholders)"}:</b> ${e.cells}S ${fmtInt(e.pack_mah)} mAh, land with ≥ ${e.reserve_pct}% left
     (${fmtInt(e.usable_mah)} mAh per leg), ${e.hover_a} A hover, ${e.cruise_a} A cruise, ×${e.margin} margin: about ${e.hover_minutes_to_reserve} min of hover per leg.
@@ -315,10 +315,11 @@ function updateButtons() {
   $<HTMLButtonElement>("#btn-scatter").disabled = scanning;
   $<HTMLButtonElement>("#btn-placed-clear").disabled = scanning || !q?.field.placed.length;
   if (scanning) $<HTMLButtonElement>("#btn-queue-run").disabled = true;
+  document.dispatchEvent(new Event("task-buttons"));  // the chat's Fly offer mirrors Run queue
 }
 
 export const queueRunning = () => !!q?.running || !!q?.field.scanning;
-/** A survey is waiting on the dock for charge (abortable before takeoff). */
+/** A sweep is waiting on the dock for charge (abortable before takeoff). */
 export const surveyWaiting = () => !!q?.field.waiting_for_charge;
 export const refreshTaskButtons = () => updateButtons();
 
