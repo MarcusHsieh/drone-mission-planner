@@ -369,6 +369,14 @@ survey for a military unit, labeling and mapping only. Specifically:
   cleared.
 - The user draws an area and the planner splits it into one-battery
   sub-areas.
+- Precision landing uses QR-style fiducial tags on the dock bays, seen by
+  the downward camera. No RTK (keeps the cost per drone down), so suspects
+  are re-acquired visually on confirm runs and reported with about 2 m
+  uncertainty.
+- The module connector and latch interface are an open standard, so users
+  can build their own tools.
+- The test site is an open field at 33.978814, -117.319722 (Riverside,
+  California), replacing the golf course.
 
 **Why.** mj, 2026-12-01. Reviewers kept asking what the project is for.
 Surface-laid mines are a real problem that drones with cameras handle well

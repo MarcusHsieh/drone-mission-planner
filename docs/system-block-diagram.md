@@ -129,7 +129,7 @@ and lidar go on I2C and the module bay takes the last UART.
 flowchart LR
   subgraph SENS["Navigation sensors"]
     direction TB
-    GPS["Sequre M10-25Q GPS<br/>(RTK upgrade: see open items)"]
+    GPS["Sequre M10-25Q GPS<br/>(no RTK: budget)"]
     COMP["QMC5883L compass<br/>(in GPS module)"]
     LID["TFmini-S class lidar, facing down<br/>12 m range, I2C 0x10"]
   end
@@ -357,7 +357,7 @@ flowchart LR
   GCS["QGroundControl /<br/>Mission Planner (optional)"] <-. "MAVLink TCP 5762<br/>or UDP" .-> SITL
 
   AGENT <-- "HTTPS" --> ANTH["Anthropic API"]
-  API <-. "export: GeoJSON,<br/>CoT for TAK (proposed)" .-> EXT["Unit's map / C2 system<br/>(TAK, or EagleEye: TBD)"]
+  API <-. "export: GeoJSON,<br/>CoT for TAK (proposed)" .-> EXT["Unit's map / C2 system<br/>(TAK; EagleEye as a talking point)"]
   API <-. "HTTPS" .-> OVP["Overpass API<br/>(building outlines)"]
   UI <-. "HTTPS map tiles" .-> TILES["Esri imagery, OSM tiles,<br/>Google 3D tiles"]
 ```
@@ -474,12 +474,28 @@ grabs it. It charges on whichever bay it ends on. So **a swap is two
 precision landings and two latch actions**, and every landing is also a
 charge stop.
 
+**An open module standard.** The connector, the latch interface and the
+module's MAVLink messages are meant to be published as an open spec, so
+users can build their own tools for the platform. That makes the spec a
+deliverable in its own right: the mechanical drawing (plate, cones, latch
+point, keep-out zone around the camera), the pinout with its voltage and
+current limits (5 V at what current, 3.3 V logic UART at 460800), the
+weight and center-of-gravity envelope, and the messages a module must send
+(heartbeat, module info, readings). A custom connector should keep the
+same five functions so the spec doesn't change with the hardware.
+
+**Keep the camera's view clear.** The RGB camera looks straight down and a
+module hangs under the belly, so the module would block the camera that the
+sweep, the landing tags and the suspect re-acquisition all depend on. Mount
+the camera off to the side of the module bay, or make the keep-out zone
+part of the module spec.
+
 Choices behind it:
 
 | Choice | Why | Alternative |
 | --- | --- | --- |
 | The drone does the swap by landing; the dock has no moving parts | One actuator (the latch) instead of a dock robot. The dock is passive guides and contacts. | Dock-side arm or turntable: more reliable alignment, much more to build. |
-| Mechanical funnels plus precision landing | Funnels relax the landing accuracy needed from about 1 cm to about 5-10 cm. | Precision landing alone: needs RTK or vision to about 1-2 cm. |
+| Mechanical funnels plus fiducial (QR-style) precision landing | Funnels relax the landing accuracy needed from about 1 cm to about 5-10 cm. A tag on each bay, seen by the downward RGB camera, gets the drone into the funnel without RTK. | Precision landing alone: needs vision or RTK to about 1-2 cm. RTK is out of budget. |
 | The interface MCU rides on each module | The connector is only 5 V, GND and UART (plus ID): five pins, the same for every module. The drone doesn't need to know each sensor's bus (a thermal core needs SPI and I2C). | One Wio on the drone with a wide connector carrying SPI, I2C and UART: fewer MCUs, more pins to wear and misalign. This means the Wio Lite AI becomes the thermal module's interface board, and cheaper MCUs (RP2040, ESP32 class) serve the mock modules. |
 | Identify by MAVLink, confirm by ID pin | The module's heartbeat and module-info message say what it is. A resistor or 1-wire ID on the fifth pin lets the FC see that something is latched even if the MCU hasn't booted. | ID pin only, or a camera reading a tag on the module. |
 | Latch via ArduPilot's gripper function | Grab and release are standard MAVLink commands the planner can send, and logged by the FC. | A latch driven by the module MCU: works only when a module is already attached. |
@@ -526,8 +542,8 @@ reason to treat the matching block as provisional.
 | Item | Why it matters | Blocks affected |
 | --- | --- | --- |
 | **Autonomous module swap (highest risk)** | Latch, alignment, connector wear, ID, and two precision landings per swap. See [section 7](#7-sensor-module-swap) for the minimal design and the manual fallback. | Module bay, dock bays, latch output, planner module manager |
-| **Precision landing (TBD)** | Needed for charging and now for every swap. An M10 GPS lands within a couple of metres. Options: RTK (base on the dock, corrections over MAVLink), vision (ArUco seen by the downward RGB camera), IR-LOCK on I2C, plus self-centering bays. | GPS, I2C bus, dock |
-| **Suspect geolocation and revisit** | With about 2 m GPS error, a confirm flight comes back to the wrong spot, and a GPR or magnetometer footprint is well under 1 m. Either fly a small search pattern around each suspect or fit RTK. RTK (a base on the dock) would fix landing, swaps and geolocation with one purchase; it changes which GPS goes on UART6. | GPS, planner confirm legs |
+| **Precision landing: fiducial tags (chosen, unproven)** | Needed for charging and every swap; an M10 GPS lands within a couple of metres. Chosen: a QR-style fiducial (ArUco or AprilTag) on each bay, seen by the downward RGB camera, plus self-centering bays. The tag is detected on the ground PC from the video, so the correction reaches ArduPilot as `LANDING_TARGET` over MAVLink with the video link's delay (set `PLND_LAG` from a measurement). Use a large tag with a small one nested inside so it stays in view down to touchdown, and test in low sun and glare. If the link delay is too large, an onboard tag tracker (an OpenMV-class camera on I2C or serial) is the fallback. | RGB camera, VTX link, dock, planner |
+| **Suspect geolocation and revisit (no RTK)** | With about 2 m GPS error, a confirm flight comes back to the wrong spot, and a GPR or magnetometer footprint is well under 1 m. RTK is out of budget, so: re-acquire each surface-laid suspect with the RGB detector and center over it (the same pipeline as the landing tags), then fly a small search pattern if it isn't seen. Report each suspect's position with its uncertainty (about 2 m), and say so in the presentation. | GPS, detector, planner confirm legs |
 | **Video to pose sync** | The detector sees a frame, but the pose that frame was taken at arrives over a different path with a different delay. Calibrate the delay by flying over a known marker, and fly slower on sweeps. | Detector, planner projection |
 | **Detection resolution and model** | Sweep altitude has to drop to about 6-8 m for small mines, which roughly halves the swath and doubles sweep time. The model needs a test set of our own props for precision and recall. | Camera mount, planner coverage settings, detector |
 | **Thermal timing** | Thermal contrast is a dawn and dusk effect, so thermal confirm legs have a time window, and the planner should schedule them. | Planner scheduling, thermal module |
@@ -535,7 +551,7 @@ reason to treat the matching block as provisional.
 | **One link for video and commands** | 5.8 GHz needs line of sight. Losing video loses the planner and the detector together. `FS_GCS_ENABLE` must be set to continue the mission or RTL, and ELRS stays the independent override. | VTX, ground station |
 | **Pack chemistry, capacity and per-module energy** | 6S LiPo vs 6S Li-ion with BMS, 5-10 Ah. The planner's `energy.py` still assumes a 4S 5000 mAh X500 with one weight; each module needs its own hover current. | Pack, BMS, dock charger, energy model |
 | **Free servo output for the latch** | The latch needs an FC output beyond M1-M4. Confirm on the H743 V2 which pad is free, or drive it from the bay's ID/GPIO line. | FC outputs, module bay |
-| **Integration with the unit's systems (TBD)** | Which map or command system the probability map goes to. TAK (via Cursor on Target) is open and easy to target. If "EagleEye" means Anduril's EagleEye, that goes through Anduril's Lattice platform, which a student team likely can't access; a TAK export is the realistic stand-in. | Planner export |
+| **Integration with the unit's systems (TBD)** | Which map or command system the probability map goes to. TAK (via Cursor on Target) is open and easy to target. Anduril's EagleEye (through their Lattice platform) is a talking point, not a goal; a TAK export is the realistic target. | Planner export |
 | **Operating environment** | A military user will ask about GPS jamming and radio emissions. The design assumes a permissive area (a training range, or behind the line). Say so in the presentation. | GPS, links |
 | **R2 pad on the V2 board** | If present, UART2 becomes a fifth full UART and frees a port for a backup radio. | FC ports |
 
