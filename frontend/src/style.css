@@ -278,3 +278,4 @@ table.legs .swatch { display: inline-block; width: 9px; height: 9px; border-radi
 .sim-clock { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; font-size: 13px; }
 .clock-time { font-weight: 600; font-variant-numeric: tabular-nums; }
 .clock-jumps { gap: 4px; margin-left: auto; }
+.sim-note { margin-bottom: 10px; line-height: 1.5; }

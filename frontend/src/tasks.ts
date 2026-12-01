@@ -271,7 +271,7 @@ function drawStages(s: QueueState) {
   const tools = rack.sensors
     .map((x) => {
       const where = x.where === "fixed" ? "always on" : x.where === "drone" ? (rack.swapping_to ? "swapping off" : "mounted") : rack.swapping_to === x.id ? "swapping on" : "on the dock";
-      return `<span class="tool-chip ${x.where}" title="${esc(x.sees)}${x.simulated ? " Readings are simulated in this build." : ""}">${esc(sensorName(x.id))}<small>${where}${x.simulated ? " · sim" : ""}</small></span>`;
+      return `<span class="tool-chip ${x.where}" title="${esc(x.sees)}">${esc(sensorName(x.id))}<small>${where}</small></span>`;
     })
     .join("");
   const busy = s.running || s.field.scanning;
@@ -294,13 +294,14 @@ function drawStages(s: QueueState) {
         ? `<div class="p-bands"><span style="color:${P_COLOR.likely}">● ${st.bands.likely} likely</span><span style="color:${P_COLOR.unclear}">● ${st.bands.unclear} unclear</span><span style="color:${P_COLOR.unlikely}">● ${st.bands.unlikely} unlikely</span></div>`
         : "";
       return `<li class="stage ${st.status}">
-        <div class="stage-head"><span class="stage-mark">${STAGE_MARK[st.status]}</span><b>${i + 1}. ${esc(st.title)}</b>${st.simulated ? ` <span class="chip warn">simulated</span>` : ""}</div>
+        <div class="stage-head"><span class="stage-mark">${STAGE_MARK[st.status]}</span><b>${i + 1}. ${esc(st.title)}</b></div>
         <div class="muted small">${esc(st.detail)}</div>${swap}${bands}
         ${actions ? `<div class="row stage-actions">${actions}</div>` : ""}
       </li>`;
     })
     .join("");
-  $("#plan-stages").innerHTML = `${clockRow(s)}<div class="tool-rack">${tools}</div><ol class="stages">${rows}</ol>`;
+  const simNote = `<div class="sim-note muted small"><span class="chip warn">simulated</span> Every sensor here is simulated, the cameras included: readings come from the hidden placed objects, not hardware.</div>`;
+  $("#plan-stages").innerHTML = `${clockRow(s)}${simNote}<div class="tool-rack">${tools}</div><ol class="stages">${rows}</ol>`;
   $("#plan-stages").querySelectorAll<HTMLButtonElement>("[data-clock]").forEach((b) =>
     b.addEventListener("click", () => act(() => api.setClock({ hour: Number(b.dataset.clock) }))),
   );

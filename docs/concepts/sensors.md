@@ -108,8 +108,10 @@ wide-area sweep and adds two different point sensors on each suspect.
   the work.
 - **The sweep finds everything under the camera, mines and clutter alike.**
   A miss model exists (`SWEEP_MISSES=1`: RGB by object type, thermal by time
-  of day) but is off, because misses made the demo hard to follow. Readings from the magnetometer
-  and GPR are simulated, and the Plan panel marks them "sim".
+  of day) but is off, because misses made the demo hard to follow. Every sensor is simulated in this
+  build, the cameras included: the sweep is footprint geometry over the
+  placed objects, and the other readings are drawn from their ground truth.
+  The Plan panel says so once, above the tools.
 - **The swap is simulated.** The mounted sensor changes after
   `SENSOR_SWAP_S` (90 s, scaled by `SIM_SPEEDUP`) on the dock. There is no
   bay, latch or gripper model yet (D13 follow-up 6).

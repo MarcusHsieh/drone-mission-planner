@@ -7,8 +7,10 @@ and the drone swaps on the dock between flights (D13). In this build:
 
 - the swap is simulated: the mounted sensor changes after SWAP_S seconds on
   the dock (scaled by SIM_SPEEDUP), with a log line. No latch or bay model.
-- the magnetometer and GPR are mock-ups: their readings are drawn from the
-  simulation's ground truth with the hit rates below.
+- every sensor is a mock-up, the cameras included: the sweep "camera" is
+  footprint geometry over the placed objects (scan.py), and the thermal,
+  magnetometer and GPR readings are drawn from the simulation's ground truth
+  with the hit rates below.
 
 Readings update each suspect's probability with Bayes' rule in odds form,
 using each sensor's true positive and false positive rates (`tp`, `fp`). The
@@ -69,9 +71,9 @@ class Sensor:
 SENSORS: dict[str, Sensor] = {
     s.id: s
     for s in (
-        Sensor("rgb", "RGB camera", "fixed", "sweep", False, 15.0, 15.0, 5.0, 0.0, 0.0,
+        Sensor("rgb", "RGB camera", "fixed", "sweep", True, 15.0, 15.0, 5.0, 0.0, 0.0,
                sees="Anything visible on the surface. Misses what grass, dust or camouflage hides."),
-        Sensor("thermal", "Thermal camera", "module", "sweep", False, 15.0, 15.0, 5.0, 0.0, 0.0,
+        Sensor("thermal", "Thermal camera", "module", "sweep", True, 15.0, 15.0, 5.0, 0.0, 0.0,
                sees="Objects that heat and cool unlike the soil, plastic too. Best near dawn and dusk; blind at thermal crossover."),
         Sensor("thermal_read", "Thermal (dawn/dusk re-sweep)", "module", "sweep", True, 15.0, 15.0, 5.0, 0.8, 0.4,
                p_hit={"mine_metal": 0.8, "mine_plastic": 0.8, "clutter_metal": 0.5, "clutter_other": 0.3},
