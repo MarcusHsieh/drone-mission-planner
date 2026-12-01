@@ -93,6 +93,9 @@ def test_thermal_resweep_skips_and_window_prompt(monkeypatch):
     """Sweep at noon, jump to dusk: the agent is prompted once, a second sweep reads every
     suspect with thermal, and skipping both confirm sensors finishes the plan."""
     monkeypatch.setattr(config, "SIM_SPEEDUP", 60.0)
+    fast = dataclasses.replace(appmain.tasks.model, charge_speedup=1e6)  # the second sweep may wait on the dock to charge
+    monkeypatch.setattr(appmain.tasks, "model", fast)
+    monkeypatch.setattr(appmain.tasks.charger, "model", fast)
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "x")
     sent: list[str] = []
     monkeypatch.setattr(appmain.agent, "chat", lambda text, from_user=True: sent.append(text) or {"reply": "ok", "actions": []})
