@@ -6,7 +6,7 @@
 // file only draws GET /api/queue, polling faster while the queue runs.
 
 import maplibregl, { GeoJSONSource, Map as MLMap } from "maplibre-gl";
-import { api, QueueLeg, QueueState, QueueTask, TaskStatus } from "./api";
+import { api, FullPath, QueueLeg, QueueState, QueueTask, Stage, TaskStatus } from "./api";
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -19,6 +19,15 @@ export const STATUS_COLOR: Record<TaskStatus, string> = {
   done: "#4ade80",
   failed: "#f87171",
 };
+// Once a suspect has a confirm reading, its marker shows its probability band instead of its status.
+export const P_COLOR = { likely: "#ef4444", unclear: "#f59e0b", unlikely: "#94a3b8" };
+export const pBand = (p: number) => (p >= 0.7 ? "likely" : p <= 0.3 ? "unlikely" : "unclear");
+const taskColor = (t: QueueTask) => (t.readings.length && t.status !== "active" ? P_COLOR[pBand(t.p_mine)] : STATUS_COLOR[t.status]);
+const SENSOR_SHORT: Record<string, string> = { rgb: "RGB", thermal: "Thermal", magnetometer: "Magnetometer", gpr: "GPR" };
+export const sensorName = (id: string) => SENSOR_SHORT[id] ?? id;
+export const fmtFullPath = (f: FullPath) =>
+  `${(f.length_m / 1000).toFixed(1)} km, about ${fmtMin(f.time_s)}, ${f.batteries} batteries`;
+
 // Leg colors, distinct from the selection palette's first entries.
 const LEG_COLORS = ["#f472b6", "#a78bfa", "#fb923c", "#60a5fa", "#34d399", "#e879f9", "#fbbf24", "#94a3b8"];
 const legColor = (i: number) => LEG_COLORS[(i - 1) % LEG_COLORS.length];
@@ -148,6 +157,8 @@ function showTask(t: QueueTask) {
     .setHTML(
       `<b>${esc(t.id)}</b> · suspect${t.area ? ` in area ${t.area}` : ""}
        <div><span class="task-status ${t.status}">${t.status}</span>${t.leg ? ` · leg ${t.leg}` : ""}${t.attempts ? ` · ${t.attempts} ${t.attempts === 1 ? "try" : "tries"}` : ""}</div>
+       <div><b>${Math.round(t.p_mine * 100)}%</b> likely a mine${t.readings.length ? "" : " (sweep detection only)"}</div>
+       ${t.readings.map((r) => `<div class="muted">${esc(sensorName(r.sensor))}: ${r.positive ? "positive" : "negative"} → ${Math.round(r.p_after * 100)}%</div>`).join("")}
        <div class="muted">${t.x.toFixed(1)} m E, ${t.y.toFixed(1)} m N of the dock · ${t.service_s} s on station</div>
        ${t.note ? `<div class="muted">${esc(t.note)}</div>` : ""}`,
     )
@@ -163,7 +174,7 @@ function render(s: QueueState) {
   q = s;
   window.dispatchEvent(new Event("queue-state"));
   // The dock charges on its own, without bumping the queue's version: redraw the panel for it.
-  const dock = JSON.stringify([s.charge, s.field.scanning, s.field.waiting_for_charge, s.message]);
+  const dock = JSON.stringify([s.charge, s.field.scanning, s.field.waiting_for_charge, s.message, s.rack]);
   if (s.version === lastVersion) {
     if (dock !== lastDock) {
       lastDock = dock;
@@ -195,7 +206,7 @@ export function onDivots(fn: (list: DivotPoint[]) => void): void {
 function divotPoints(s: QueueState): DivotPoint[] {
   return [
     ...s.field.placed.filter((d) => !d.found_task).map((d) => ({ lon: d.lon, lat: d.lat, color: "#f8fafc", kind: "placed" as const })),
-    ...s.tasks.map((t) => ({ lon: t.lon, lat: t.lat, color: STATUS_COLOR[t.status], kind: "task" as const })),
+    ...s.tasks.map((t) => ({ lon: t.lon, lat: t.lat, color: taskColor(t), kind: "task" as const })),
   ];
 }
 
@@ -206,7 +217,7 @@ function drawMap(s: QueueState) {
     type: "FeatureCollection",
     features: s.tasks.map((t) => ({
       type: "Feature",
-      properties: { id: t.id, status: t.status, color: STATUS_COLOR[t.status] },
+      properties: { id: t.id, status: t.status, color: taskColor(t) },
       geometry: { type: "Point", coordinates: [t.lon, t.lat] },
     })),
   });
@@ -229,7 +240,54 @@ function drawMap(s: QueueState) {
   });
 }
 
+// ---------------------------------------------------------------- the survey plan (Plan panel)
+const STAGE_MARK: Record<Stage["status"], string> = { done: "✓", running: "●", next: "→", later: "○" };
+
+function drawStages(s: QueueState) {
+  const rack = s.rack;
+  const tools = rack.sensors
+    .map((x) => {
+      const where = x.where === "fixed" ? "always on" : x.where === "drone" ? (rack.swapping_to ? "swapping off" : "mounted") : rack.swapping_to === x.id ? "swapping on" : "on the dock";
+      return `<span class="tool-chip ${x.where}" title="${esc(x.sees)}${x.simulated ? " Readings are simulated in this build." : ""}">${esc(sensorName(x.id))}<small>${where}${x.simulated ? " · sim" : ""}</small></span>`;
+    })
+    .join("");
+  const busy = s.running || s.field.scanning;
+  const rows = s.stages
+    .map((st, i) => {
+      const swap = st.swap_from && st.status !== "done" ? `<div class="muted small">Swap on the dock: ${esc(sensorName(st.swap_from))} → ${esc(sensorName(st.id === "sweep" ? "thermal" : st.id))}</div>` : "";
+      let actions = "";
+      if (st.id === "sweep" && st.status !== "running") {
+        actions = `<button class="small ${st.status === "done" ? "ghost" : ""}" data-stage-fly="sweep" ${busy ? "disabled" : ""}>${st.status === "done" ? "Sweep again" : "Fly sweep"}</button>`;
+      } else if ((st.id === "magnetometer" || st.id === "gpr") && st.status !== "running" && st.status !== "done") {
+        const fp = st.full_path!;
+        actions = `<button class="small" data-stage-fly="${st.id}" ${busy || !st.todo ? "disabled" : ""}>Fly on ${st.todo ?? 0} suspects</button>
+          <button class="small ghost" disabled title="Covering ${esc(fp.where)} with a ${st.id === "gpr" ? "0.5" : "1"} m strip. Needs splitting the area into one-battery pieces, which isn't built yet.">Full path: ${fmtFullPath(fp)}</button>`;
+      }
+      const bands = st.bands
+        ? `<div class="p-bands"><span style="color:${P_COLOR.likely}">● ${st.bands.likely} likely</span><span style="color:${P_COLOR.unclear}">● ${st.bands.unclear} unclear</span><span style="color:${P_COLOR.unlikely}">● ${st.bands.unlikely} unlikely</span></div>`
+        : "";
+      return `<li class="stage ${st.status}">
+        <div class="stage-head"><span class="stage-mark">${STAGE_MARK[st.status]}</span><b>${i + 1}. ${esc(st.title)}</b>${st.simulated ? ` <span class="chip warn">simulated</span>` : ""}</div>
+        <div class="muted small">${esc(st.detail)}</div>${swap}${bands}
+        ${actions ? `<div class="row stage-actions">${actions}</div>` : ""}
+      </li>`;
+    })
+    .join("");
+  $("#plan-stages").innerHTML = `<div class="tool-rack">${tools}</div><ol class="stages">${rows}</ol>`;
+  $("#plan-stages").querySelectorAll<HTMLButtonElement>("[data-stage-fly]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const id = b.dataset.stageFly!;
+      if (id === "sweep") {
+        const fly = $<HTMLButtonElement>("#btn-fly");
+        if (fly.disabled) toastFn("Select an area and preview its path first (or ask the agent to plan a sweep).");
+        else fly.click();
+      } else act(() => api.queueRun(id));
+    }),
+  );
+}
+
 function drawPanel(s: QueueState) {
+  drawStages(s);
   const c = s.counts;
   const n = s.tasks.length;
   const phase = s.running ? s.phase : n ? s.phase : "idle";

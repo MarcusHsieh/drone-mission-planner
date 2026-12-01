@@ -68,10 +68,18 @@ is the other way around. Splitting the work this way means:
   number, add or remove), `clear_selection`, `get_groups`, `focus_map`,
   `preview_path`, and for sweeps and suspects `plan_scan`, `get_tasks` and
   `plan_confirm` (see [Task queue](task-queue.md#scan-then-repair)). There is
-  no tool to fly, scan, run the queue or abort. Starting a flight is always a
+  no tool to scan or abort, and the buttons remain the main way to fly. Until D15, starting a flight was always a
   human pressing **Fly** or **Run queue** (decided again on
   2026-11-23 when the scan tools were added, see D11).
-- **The agent can offer a Fly button, not press it.** After `plan_scan` (only
+- **It can start a flight you ask for (D15).** `start_flight` works only:
+  - on a turn you typed,
+  - for a plan it offered in this conversation,
+  - once per offer.
+
+  Automatic flight reports never start one, and `AGENT_CAN_FLY=0` turns it
+  off. `plan_confirm` takes a `sensor` (magnetometer or gpr) and returns the
+  dock swap and the full-path estimate. See [Sensors](sensors.md).
+- **The agent can offer a Fly button.** After `plan_scan` (only
   when the sweep fits one battery), `preview_path` (unless the energy model
   says it doesn't fit) or `plan_confirm` (when there are legs), the tool adds
   an `offer_fly` action, and the chat shows **Fly sweep** or **Fly confirm

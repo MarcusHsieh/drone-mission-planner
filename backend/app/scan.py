@@ -11,6 +11,13 @@ The flow this supports:
 3. A **repair run** is the task queue: it flies the found tasks in legs with
    charge stops (task_queue.py).
 
+The sweep flies the RGB camera (always on board) with the thermal camera
+mounted (sensors.py); if another sensor is on the drone, it swaps to thermal
+on the dock first. Placed objects are mines (metal or plastic) or clutter
+(scrap metal, other debris): a sweep can't tell them apart, so every one it
+passes over becomes a suspect, and confirm runs with the magnetometer and GPR
+raise or lower each suspect's probability.
+
 The "camera" is geometry only: a strip as wide as the camera's ground
 footprint (planner.CAMERA_HFOV_DEG at the current altitude) under the drone,
 and a position error. Everything under the footprint is found: there is no
@@ -31,10 +38,12 @@ from shapely.geometry import LineString, Point
 from . import planner, vitals
 from .survey_site import Site
 from .energy import estimate_leg
+from .sensors import MINES
 
 POS_ERR_M = float(os.getenv("SCAN_POS_ERR_M", "0.5"))  # 1-sigma error of the detected position, per axis
 MIN_ALT_FRAC = 0.8  # only detect at 80% or more of survey altitude (not on takeoff or landing)
 POLL_S = 0.2
+CLUTTER_FRAC = float(os.getenv("SCATTER_CLUTTER_FRAC", "0.4"))  # clutter pieces per mine when scattering
 
 
 def footprint_m(alt_m: float) -> float:
@@ -53,6 +62,7 @@ class Placed:
     found_task: str | None = None  # the task a scan created for it
     found_error_m: float | None = None  # detected position vs. the real one
     seen: bool = False  # was under the camera during a scan
+    truth: str = "mine_metal"  # sensors.Truth: mine_metal, mine_plastic, clutter_metal, clutter_other
 
     def to_json(self, site: Site) -> dict:
         lon, lat = site.frame.to_lonlat(self.x, self.y)
@@ -81,21 +91,29 @@ class DivotField:
         self._task: asyncio.Task | None = None
 
     # -- placing ---------------------------------------------------------------------
-    def add(self, points_xy: list[tuple[float, float]]) -> list[Placed]:
+    def add(self, points_xy: list[tuple[float, float]], truths: list[str] | None = None) -> list[Placed]:
+        """Place objects. Without `truths`, each is a mine, metal or plastic at random."""
         out = []
-        for x, y in points_xy:
-            d = Placed(f"P{self._next:02d}", x, y, self.site.area_at(x, y))
+        for k, (x, y) in enumerate(points_xy):
+            truth = truths[k] if truths else self.rng.choice(MINES)
+            d = Placed(f"P{self._next:02d}", x, y, self.site.area_at(x, y), truth=truth)
             self._next += 1
             self.placed[d.id] = d
             out.append(d)
         self.queue._changed()
         return out
 
-    def scatter(self, count: int, areas: list[int] | None = None, seed: int | None = None) -> list[Placed]:
+    def scatter(self, count: int, areas: list[int] | None = None, seed: int | None = None, clutter: float = CLUTTER_FRAC) -> list[Placed]:
+        """`count` mines (metal or plastic) plus about `clutter` x count pieces of
+        clutter (scrap metal or other debris) that a sweep can't tell from mines."""
         from .tasks import generate_divots
 
-        pts = generate_divots(self.site, count, areas, seed)
-        return self.add([(t.x, t.y) for t in pts])
+        n_clutter = round(count * clutter)
+        pts = generate_divots(self.site, count + n_clutter, areas, seed)
+        rng = random.Random(seed)
+        truths = [rng.choice(MINES) for _ in range(count)] + [rng.choice(("clutter_metal", "clutter_metal", "clutter_other")) for _ in range(n_clutter)]
+        rng.shuffle(truths)
+        return self.add([(t.x, t.y) for t in pts], truths[: len(pts)])
 
     def remove(self, ids: list[str]) -> None:
         for i in ids:
@@ -130,6 +148,11 @@ class DivotField:
         started = False
         frame = self.site.frame
         try:
+            # The sweep flies RGB + thermal: swap to thermal on the dock first if something else is on.
+            self.waiting = True
+            if not await self.queue.rack.mount("thermal", lambda: self.abort_requested):
+                self.queue.phase, self.queue.message = "idle", "Sweep aborted during the sensor swap."
+                return
             # The dock charges passively; wait only if the pack is short of this flight plus the reserve.
             model = self.queue.model
             est = estimate_leg(model, waypoints[1:-1], 0.0, model.cruise_alt_m)
@@ -165,7 +188,7 @@ class DivotField:
                             d.seen = True
                             tx = d.x + self.rng.gauss(0, POS_ERR_M)
                             ty = d.y + self.rng.gauss(0, POS_ERR_M)
-                            task = self.queue.add_found(tx, ty, d.area, note=f"Found by sweep {self.scan_count}")
+                            task = self.queue.add_found(tx, ty, d.area, note=f"Found by sweep {self.scan_count}", truth=d.truth)
                             d.found_task = task.id
                             d.found_error_m = math.dist((tx, ty), (d.x, d.y))
                             found.append(d.id)

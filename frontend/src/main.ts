@@ -6,7 +6,7 @@ import { LocalFrame } from "./geo";
 import { Flight3D } from "./view3d";
 import { Dashboard } from "./layout";
 import { setupPanels, updatePanels } from "./panels";
-import { addTaskLayers, clickDivot, onDivots, queueRunning, refreshTaskButtons, setupTasks, surveyWaiting } from "./tasks";
+import { addTaskLayers, clickDivot, fmtFullPath, onDivots, queueRunning, refreshTaskButtons, sensorName, setupTasks, surveyWaiting } from "./tasks";
 
 // Distinct, readable on satellite imagery.
 const PALETTE = ["#22d3ee", "#f472b6", "#facc15", "#a78bfa", "#fb923c", "#4ade80", "#60a5fa", "#f87171"];
@@ -376,37 +376,59 @@ function addChat(role: "user" | "agent" | "error", html: string) {
   return el;
 }
 
-// A Fly button the agent offered under its reply. The agent can't start a
-// flight: this does exactly what the Fly (sweep) or Run queue (confirm run)
-// button does, and only when the user presses it. Only the newest offer is
-// live, so an old button can't fly a plan that has changed since.
-let flyOffer: { btn: HTMLButtonElement; target: string; used: boolean } | null = null;
+// A Fly button the agent offered under its reply. It does exactly what Fly
+// (sweep) or the Plan panel's confirm button does, only when the user presses
+// it. Only the newest offer is live, so an old button can't fly a plan that
+// has changed since. (The agent can also start an offered plan itself when the
+// user types "go"; see start_flight in backend/app/agent.py.)
+type FlyOffer = Extract<AgentReply["actions"][number], { type: "offer_fly" }>;
+let flyOffer: { btn: HTMLButtonElement; what: FlyOffer["what"]; used: boolean } | null = null;
 
-function offerFly(msg: HTMLElement, what: "sweep" | "confirm") {
+function offerFly(msg: HTMLElement, o: FlyOffer) {
   if (flyOffer) retireFlyOffer();
-  const target = what === "sweep" ? "#btn-fly" : "#btn-queue-run";
   const btn = document.createElement("button");
   btn.className = "chat-fly";
-  btn.textContent = what === "sweep" ? "Fly sweep" : "Fly confirm run";
-  btn.title = what === "sweep"
+  const sensor = o.sensor ? sensorName(o.sensor) : "";
+  const lower = sensor === "GPR" ? sensor : sensor.toLowerCase();
+  btn.textContent = o.what === "sweep" ? "Fly sweep (RGB + thermal)" : `Fly ${lower} on ${o.suspects ?? ""} suspects`.replace("  ", " ");
+  btn.title = o.what === "sweep"
     ? "Fly the previewed sweep now (same as Fly in the Flight panel)"
-    : "Fly the confirm run now, with its charge stops (same as Run queue in the Tasks panel)";
-  const offer = { btn, target, used: false };
-  btn.addEventListener("click", () => {
-    const t = $<HTMLButtonElement>(target);
-    if (t.disabled) {
-      toast(what === "sweep" ? "Can't fly the sweep right now: a flight is running or nothing is previewed." : "Can't fly the confirm run right now: it's running or nothing is pending.");
-      return;
+    : `Swap to the ${lower} on the dock if needed, then visit each suspect, with charge stops`;
+  const offer = { btn, what: o.what, used: false };
+  btn.addEventListener("click", async () => {
+    if (o.what === "sweep") {
+      const t = $<HTMLButtonElement>("#btn-fly");
+      if (t.disabled) return toast("Can't fly the sweep right now: a flight is running or nothing is previewed.");
+      t.click();
+    } else {
+      try {
+        await api.queueRun(o.sensor);
+      } catch (e) {
+        return toast((e as Error).message);
+      }
     }
     offer.used = true;
     btn.disabled = true;
-    btn.textContent = what === "sweep" ? "Sweep started" : "Confirm run started";
-    t.click();
+    btn.textContent = o.what === "sweep" ? "Sweep started" : `${sensor} run started`;
   });
   const row = document.createElement("div");
   row.className = "chat-fly-row";
   row.appendChild(btn);
+  if (o.full_path) {
+    const fp = document.createElement("button");
+    fp.className = "ghost";
+    fp.disabled = true;
+    fp.textContent = `Full path: ${fmtFullPath(o.full_path)}`;
+    fp.title = "Covering the whole area with this sensor needs splitting it into one-battery pieces, which isn't built yet.";
+    row.appendChild(fp);
+  }
   msg.appendChild(row);
+  if (o.swap_from && o.sensor) {
+    const note = document.createElement("div");
+    note.className = "chat-fly-note";
+    note.textContent = `Swaps ${sensorName(o.swap_from)} → ${sensor} on the dock first. Or type "go" and I'll start it.`;
+    msg.appendChild(note);
+  }
   flyOffer = offer;
   syncFlyOffer();
 }
@@ -419,7 +441,8 @@ function retireFlyOffer() {
 }
 
 function syncFlyOffer() {
-  if (flyOffer && !flyOffer.used) flyOffer.btn.disabled = $<HTMLButtonElement>(flyOffer.target).disabled;
+  if (!flyOffer || flyOffer.used) return;
+  flyOffer.btn.disabled = flyOffer.what === "sweep" ? $<HTMLButtonElement>("#btn-fly").disabled : queueRunning() || flying;
 }
 
 function describeTool(t: AgentReply["tool_calls"][number]): string {
@@ -434,7 +457,12 @@ function showReply(el: HTMLElement, r: AgentReply) {
   const cost = r.usage.input_tokens + r.usage.output_tokens;
   el.innerHTML = `${esc(r.reply)}${r.tool_calls.length ? `<div class="tools">${r.tool_calls.map(describeTool).join("")}</div>` : ""}<div class="usage">${esc(r.model)} · ${r.usage.calls} call${r.usage.calls === 1 ? "" : "s"} · ${fmtInt(cost)} tokens</div>`;
   const offers = r.actions.filter((x): x is Extract<typeof x, { type: "offer_fly" }> => x.type === "offer_fly");
-  if (offers.length) offerFly(el, offers[offers.length - 1].what);
+  if (offers.length) offerFly(el, offers[offers.length - 1]);
+  if (r.actions.some((a) => a.type === "flight_started") && flyOffer) {
+    flyOffer.used = true;
+    flyOffer.btn.disabled = true;
+    flyOffer.btn.textContent = "Started from the chat";
+  }
   const log = $("#chat-log");
   log.scrollTop = log.scrollHeight;
 }

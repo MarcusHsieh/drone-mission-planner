@@ -52,7 +52,9 @@ export interface AgentReply {
     | { type: "focus"; bounds: [number, number, number, number] }
     | { type: "preview"; group_ids: number[] }
     // The agent can't fly: this only shows a Fly button under its reply for the user to press.
-    | { type: "offer_fly"; what: "sweep" | "confirm" }
+    | { type: "offer_fly"; what: "sweep" | "confirm"; sensor?: string; swap_from?: string | null; suspects?: number; full_path?: FullPath }
+    // The agent started a flight the user asked for in the chat.
+    | { type: "flight_started"; what: "sweep" | "confirm"; sensor?: string | null }
   )[];
   tool_calls: { name: string; input: Record<string, unknown>; ok: boolean; error?: string | null }[];
   usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; calls: number };
@@ -157,6 +159,47 @@ export interface QueueTask {
   attempts: number;
   leg: number | null;
   note: string;
+  /** Probability this suspect is a mine; each reading moves it. */
+  p_mine: number;
+  readings: { sensor: string; positive: boolean; p_after: number }[];
+}
+
+export interface SensorInfo {
+  id: string;
+  name: string;
+  mount: "fixed" | "module";
+  role: "sweep" | "confirm";
+  simulated: boolean;
+  alt_m: number;
+  swath_m: number;
+  speed_ms: number;
+  sees: string;
+  where: "fixed" | "drone" | "dock";
+}
+
+export interface FullPath {
+  sensor: string;
+  length_m: number;
+  time_s: number;
+  mah: number;
+  batteries: number;
+  fits_one_battery: boolean;
+  where: string;
+  supported: boolean;
+}
+
+export interface Stage {
+  id: "sweep" | "magnetometer" | "gpr" | "map";
+  title: string;
+  sensors: string[];
+  status: "done" | "running" | "next" | "later";
+  swap_from?: string | null;
+  suspects?: number;
+  todo?: number;
+  simulated?: boolean;
+  detail: string;
+  full_path?: FullPath;
+  bands?: { likely: number; unclear: number; unlikely: number };
 }
 
 export interface QueueLeg {
@@ -180,6 +223,10 @@ export interface QueueState {
   running: boolean;
   /** Queue runs started so far. */
   runs: number;
+  /** The confirm sensor of the current or last run. */
+  sensor: string;
+  rack: { mounted: string; swapping_to: string | null; swap_s: number; sensors: SensorInfo[] };
+  stages: Stage[];
   message: string;
   counts: Record<TaskStatus, number>;
   tasks: QueueTask[];
@@ -265,7 +312,7 @@ export const api = {
   queue: () => req<QueueState>("GET", "/api/queue"),
   divots: (count: number, areas: number[] | null, seed: number | null) =>
     req<QueueState>("POST", "/api/queue/divots", { count, areas, seed }),
-  queueRun: () => req<QueueState>("POST", "/api/queue/run"),
+  queueRun: (sensor?: string) => req<QueueState>("POST", "/api/queue/run", sensor ? { sensor } : {}),
   queueAbort: () => req<QueueState>("POST", "/api/queue/abort"),
   queueClear: () => req<QueueState>("POST", "/api/queue/clear"),
   placed: (body: { op: "add" | "remove" | "clear" | "scatter"; points?: LonLat[]; ids?: string[]; count?: number; areas?: number[] | null }) =>

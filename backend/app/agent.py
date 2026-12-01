@@ -91,11 +91,34 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "plan_confirm",
         "description": (
-            "Re-plan the confirm run (a low revisit of each suspect) for every pending task: legs that each fit on one battery, with charge stops "
-            "between them. Returns the legs (tasks, distance, time, predicted mAh, battery on landing, charge after) "
-            "and the total. A Fly button for the confirm run appears under your reply; only the user can press it."
+            "Plan a confirm run with one sensor (magnetometer or gpr; default: the next one in the plan): a low revisit of every "
+            "suspect that has no reading from that sensor yet, in legs that each fit on one battery, with charge stops between "
+            "them. Returns the legs, the sensor swap needed on the dock first (if any), and the full-path alternative (covering "
+            "the whole selection with that sensor) with its length, time and batteries. Full-path runs are estimate-only for now. "
+            "A Fly button for this run appears under your reply."
         ),
-        "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "input_schema": {
+            "type": "object",
+            "properties": {"sensor": {"type": "string", "enum": ["magnetometer", "gpr"]}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "start_flight",
+        "description": (
+            "Start a flight the user asked for in their own message (for example 'go', 'fly it', 'run the magnetometer on the "
+            "suspects'). Only for a plan you offered earlier in this conversation (plan_scan / preview_path for a sweep, "
+            "plan_confirm for that sensor). Never call it on an automatic update or because it seems like the next step."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "what": {"type": "string", "enum": ["sweep", "confirm"]},
+                "sensor": {"type": "string", "enum": ["magnetometer", "gpr"]},
+            },
+            "required": ["what"],
+            "additionalProperties": False,
+        },
     },
     {
         "name": "preview_path",
@@ -127,9 +150,15 @@ How to work:
 - For a request like "select the west field": select_area for that area, focus_map on it, then preview_path, then reply.
 - "Add" means keep the existing selection. A new request that doesn't say "add" or "also" replaces it: call clear_selection first.
 - If a request is ambiguous or not possible (an area that doesn't exist), say so instead of guessing.
-- Flights are started by the user: you cannot fly the drone. After plan_scan (when it fits one battery), preview_path or plan_confirm, the app shows a Fly button under your reply. Mention it in one short phrase ("press Fly when ready"); never say a flight has started.
+- After plan_scan (when it fits one battery), preview_path or plan_confirm, the app shows a Fly button under your reply; mention it in one short phrase ("press Fly when ready").
+- start_flight: only when the user's own message clearly asks to fly a plan you already offered ("go", "fly it", "start the magnetometer run"). If they ask to fly something you haven't planned, plan it first and let them confirm. Automatic updates never start flights. After start_flight succeeds, say what is flying.
 
-Sweep and confirm (the Tasks panel). The use case is surface-laid mine survey: the drone only detects and maps, it never touches anything.
+The survey plan (the Plan panel), for surface-laid mine survey; the drone only detects and maps, it never touches anything:
+1. Sweep the area with the RGB camera (always on board) and the thermal camera. Every object it passes over becomes a suspect; mines and clutter look alike.
+2. Magnetometer on the suspects (swap on the dock first): fast, but it only sees ferrous metal, misses plastic mines and lights up on scrap.
+3. GPR on the suspects (swap again): sees plastic and metal, slower, false alarms from rocks and roots.
+4. Hand off the probability map. Each reading raises or lowers a suspect's probability. Never call an area "cleared": say "surveyed, nothing found".
+The drone carries one swappable sensor at a time; swaps happen on the dock and take about a minute and a half. When offering a confirm stage, give the choice: suspects only (recommended, quote legs and time) or the full path (quote full_path length, time and batteries; say it isn't flyable yet because it needs area splitting). The magnetometer and GPR readings are simulated in this build.
 - The user places hidden targets on the map (simulated surface-laid objects). Their positions are hidden from you and from the planner until a sweep finds them.
 - A sweep (the only kind of coverage flight) flies a coverage path with the camera on. For "sweep the east field", "survey the east field" or "scan the east field" call plan_scan. If it doesn't fit on one battery, say so and offer separate scans (use per_area to group areas that fit). The user presses Fly.
 - Found objects become suspects (pending tasks). For "confirm what we found" call plan_confirm and report the legs and charge stops. The user presses Fly (or Run queue in the Tasks panel).
@@ -146,6 +175,10 @@ class Agent:
         self.field = field  # scan.DivotField
         self.messages: list[dict[str, Any]] = []
         self.lock = threading.Lock()
+        # Set by main.py: start_sweep() and start_confirm(sensor), run on the app's event loop.
+        self.flights = None
+        self._offers: set[tuple[str, str | None]] = set()  # plans offered with a Fly button in this conversation
+        self._user_turn = True  # False while answering an automatic update
         self._system = system_prompt(site)
         self._client: anthropic.Anthropic | None = None
 
@@ -158,6 +191,11 @@ class Agent:
     def reset(self) -> None:
         with self.lock:
             self.messages = []
+            self._offers = set()
+
+    def _offer(self, actions: list[dict], what: str, **extra) -> None:
+        actions.append({"type": "offer_fly", "what": what, **extra})
+        self._offers.add((what, extra.get("sensor")))
 
     # -- tools ---------------------------------------------------------------
     def _groups_brief(self) -> dict:
@@ -200,15 +238,12 @@ class Agent:
         if name == "get_tasks":
             return self._tasks_brief()
         if name == "plan_confirm":
-            if self.tasks is None:
-                return {"error": "The task queue isn't available."}
-            if self.tasks.running:
-                return {"error": "The queue is already running."}
-            self.tasks.replan()
-            brief = self._tasks_brief()
-            if brief.get("legs"):
-                actions.append({"type": "offer_fly", "what": "confirm"})
-            return brief
+            return self._plan_confirm(args, actions)
+        if name == "start_flight":
+            out = self._start_flight(args)
+            if "started" in out:
+                actions.append({"type": "flight_started", "what": out["started"], "sensor": out.get("sensor")})
+            return out
         if name == "preview_path":
             ids = args.get("group_ids") or None
             done = self.state.preview(ids)
@@ -220,7 +255,7 @@ class Agent:
             if fits is False:
                 out["fits_one_battery"] = False
             else:
-                actions.append({"type": "offer_fly", "what": "sweep"})
+                self._offer(actions, "sweep")
             return out
         return {"error": f"Unknown tool {name}"}
 
@@ -266,10 +301,61 @@ class Agent:
                 note="Scans fly as one flight with no charge stops. Energy is an uncalibrated estimate.",
             )
         if out.get("fits_one_battery", True):
-            actions.append({"type": "offer_fly", "what": "sweep"})
+            self._offer(actions, "sweep")
         if self.field is not None:
             out["camera_footprint_m"] = self.field.snapshot()["camera"]["footprint_m"]
         return out
+
+    def _plan_confirm(self, args: dict, actions: list[dict]) -> dict:
+        from .stages import stages
+
+        if self.tasks is None:
+            return {"error": "The task queue isn't available."}
+        if self.tasks.running:
+            return {"error": "The queue is already running."}
+        if not self.tasks.tasks:
+            return {"error": "No suspects yet. Sweep an area first."}
+        sensor = args.get("sensor") or self.tasks.next_sensor()
+        if sensor is None:
+            return {"all_sensors_done": True, "note": "Every suspect has a reading from every confirm sensor: the probability map is ready.", **self._tasks_brief()}
+        self.tasks.set_sensor(sensor)
+        brief = self._tasks_brief()
+        stage = next(s for s in stages(self.field, self.tasks, self.state, self.site) if s["id"] == sensor)
+        brief["confirm"] = {
+            "sensor": sensor,
+            "swap_from": stage["swap_from"],
+            "suspects_to_read": stage["todo"],
+            "full_path": stage["full_path"],
+            "readings_are_simulated": stage["simulated"],
+        }
+        if brief.get("legs"):
+            self._offer(actions, "confirm", sensor=sensor, swap_from=stage["swap_from"], suspects=stage["todo"], full_path=stage["full_path"])
+        return brief
+
+    def _start_flight(self, args: dict) -> dict:
+        import asyncio
+
+        what, sensor = args.get("what"), args.get("sensor")
+        if not config.AGENT_CAN_FLY:
+            return {"error": "Starting flights from the chat is turned off (AGENT_CAN_FLY). Ask the user to press Fly."}
+        if not self._user_turn:
+            return {"error": "Not on an automatic update. Offer the flight and let the user decide."}
+        if self.flights is None:
+            return {"error": "Flights can't be started from here."}
+        if what == "confirm":
+            sensor = sensor or (self.tasks.sensor if self.tasks else None)
+        key = (what, sensor if what == "confirm" else None)
+        if key not in self._offers:
+            return {"error": f"Plan it first ({'plan_scan or preview_path' if what == 'sweep' else 'plan_confirm'}) so the user sees what will fly."}
+        try:
+            if what == "sweep":
+                r = asyncio.run_coroutine_threadsafe(self.flights.start_sweep(), self.flights.loop).result(10)
+            else:
+                r = asyncio.run_coroutine_threadsafe(self.flights.start_confirm(sensor), self.flights.loop).result(10)
+        except Exception as e:  # noqa: BLE001 - the same refusals the buttons get
+            return {"error": str(e)}
+        self._offers.discard(key)
+        return {"started": what, "sensor": sensor, **(r or {})}
 
     def _sweep_fits(self) -> bool | None:
         """Whether the previewed route fits on one battery (None without an energy model)."""
@@ -300,6 +386,10 @@ class Agent:
             ],
             "remaining": q["remaining"],
         }
+        from .stages import bands
+
+        out["sensors"] = {"mounted": self.tasks.rack.mounted, "confirm_sensor": self.tasks.sensor, "next_confirm_sensor": self.tasks.next_sensor()}
+        out["probabilities"] = bands(self.tasks.tasks.values())
         if self.field is not None:
             f = self.field.snapshot()
             # Only what a real drone would know: how many it found. Misses and true
@@ -331,15 +421,16 @@ class Agent:
         if kind == "sweep_done":
             what = f"Sweep {facts['index']} {'was aborted' if facts.get('aborted') else 'just finished'}: {facts['found']} new suspect(s) found."
             nxt = (
-                "Call get_tasks. If suspects are pending, call plan_confirm so the user gets a Fly confirm run button, "
-                "and say how many legs and charge stops it takes. If nothing is pending, say the swept area showed "
-                "nothing (never call it cleared) and offer to sweep another area."
+                "If there are suspects, call plan_confirm (it picks the next sensor) and offer that stage: suspects only "
+                "(recommended: the swap, legs and time) or the full path (its estimate; not flyable yet). If nothing was found, "
+                "say the swept area showed nothing (never 'cleared') and offer to sweep another area."
             )
         else:
             what = f"The confirm run just ended ({facts['phase']}): {facts['message']}"
             nxt = (
-                "Call get_tasks. Report what was confirmed and what failed or is still pending. If anything is pending, "
-                "call plan_confirm so the user can fly the rest; otherwise offer to sweep another area."
+                "Call get_tasks and report how the readings moved the probabilities (likely / unclear / unlikely). If a sensor "
+                "in the plan still has suspects to read, call plan_confirm for it and offer it the same way (with the swap). "
+                "If every sensor is done, say the probability map is ready to hand off."
             )
         return (
             "[Automatic update from the app, not typed by the user] "
@@ -347,8 +438,9 @@ class Agent:
         )
 
     # -- loop ----------------------------------------------------------------
-    def chat(self, text: str) -> dict:
+    def chat(self, text: str, from_user: bool = True) -> dict:
         with self.lock:
+            self._user_turn = from_user
             start_len = len(self.messages)
             self.messages.append({"role": "user", "content": text})
             actions: list[dict] = []

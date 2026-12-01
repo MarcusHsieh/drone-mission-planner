@@ -474,3 +474,48 @@ inside the area being surveyed).
 constants and `HOME_LOC` together), or area partitioning lands (then areas
 come from the user's drawing, not only from OSM).
 See [site data](concepts/site-data.md).
+
+---
+
+## D15. The survey plan in stages, and the agent may start a flight you ask for
+
+**Status:** accepted (2026-12-01)
+
+**Decision.**
+- The plan is four stages, shown in the Plan panel with the tools on the
+  drone and the dock:
+  1. Sweep with RGB + thermal.
+  2. Magnetometer on the suspects.
+  3. GPR on the suspects.
+  4. Hand off the probability map.
+- Each confirm stage swaps the sensor on the dock first (simulated) and
+  reads every suspect once.
+- A stage's full-path alternative is shown with its estimate. It can't fly
+  until area splitting exists.
+- After each stage the agent reports and offers the next one on buttons.
+- The agent can also start a flight itself (`start_flight`), but only:
+  - when the user's own message asks for it,
+  - for a plan the agent already offered in this conversation,
+  - once per offer.
+- Automatic updates never start flights. `AGENT_CAN_FLY=0` turns it off.
+
+**Why.** mj wants planning and launching in one place: ask, read the plan,
+then press Fly or just type "go". Typing "go" after reading the plan is as
+deliberate as pressing the button, and the guards keep the agent from
+deciding on its own to fly. Suspects-only is the default because the
+magnetometer and GPR read a 0.5 to 1 m strip, low and slow (Yoo et al.
+2021). Full-path coverage of the east field is 11 to 42 batteries by the
+placeholder model. See [Sensors](concepts/sensors.md).
+
+**Alternatives.**
+- Keep buttons as the only way to start a flight (D11 as it was).
+- Fly every sensor over the full path. That is impractical without area
+  splitting and many hours of flight.
+- Let the agent chain stages unattended. Rejected: a person approves every
+  flight.
+
+**Revisit if** the planner drives a real vehicle. Then decide whether
+"type go" stays on (the safety pilot is still the backstop) and add a
+confirmation that names the vehicle. Also revisit when area splitting lands,
+so full-path runs can fly, and when real sensor rates replace the
+placeholders.

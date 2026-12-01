@@ -250,3 +250,24 @@ table.legs tr.leg-cut_short td:nth-child(8), table.legs tr.leg-aborted td:nth-ch
 table.legs .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
 .task-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
 .task-chip { background: transparent; border: 1px solid; border-radius: 6px; padding: 1px 6px; font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer; }
+
+/* The survey plan: tools on the drone and the dock, then the stages. */
+.tool-rack { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.tool-chip { display: inline-flex; flex-direction: column; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); font-size: 12px; font-weight: 600; }
+.tool-chip small { font-weight: 400; color: var(--muted); font-size: 11px; }
+.tool-chip.drone, .tool-chip.fixed { border-color: var(--accent); }
+.tool-chip.drone small { color: var(--accent); }
+.stages { list-style: none; padding: 0; margin: 0 0 14px; display: flex; flex-direction: column; gap: 8px; }
+.stage { padding: 8px 10px; border-radius: 8px; background: var(--panel-2); border-left: 3px solid var(--line); }
+.stage.next { border-left-color: var(--accent); }
+.stage.running { border-left-color: #22d3ee; }
+.stage.done { border-left-color: #4ade80; opacity: 0.85; }
+.stage.later { opacity: 0.7; }
+.stage-head { display: flex; align-items: center; gap: 6px; }
+.stage-mark { width: 14px; text-align: center; color: var(--muted); }
+.stage.done .stage-mark { color: #4ade80; }
+.stage.next .stage-mark { color: var(--accent); }
+.stage-actions { margin-top: 6px; flex-wrap: wrap; }
+.p-bands { display: flex; gap: 10px; font-size: 12px; margin-top: 4px; }
+.chat-fly-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.chat-fly-note { font-size: 12px; color: var(--muted); margin-top: 4px; }

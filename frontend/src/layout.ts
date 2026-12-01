@@ -149,7 +149,7 @@ export class Dashboard {
       // initialWidth isn't kept when later splits resize the row: set the columns again.
       this.api.getPanel("map")?.group.api.setSize({ width: this.api.width - 760 });
       this.api.getPanel("plan")?.group.api.setSize({ width: 360 });
-      this.api.getPanel("plan")?.group.api.setSize({ height: 300 });
+      this.api.getPanel("plan")?.group.api.setSize({ height: Math.round(this.api.height * 0.45) });
     }
     if (w > 1100) {
       const shares: [string, number][] = [["hud", 0.17], ["battery", 0.15], ["gps", 0.15], ["health", 0.15], ["messages", 0.2]];

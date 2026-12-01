@@ -29,6 +29,7 @@ from .sim import DroneSim
 from .sitl_drone import SitlDrone
 from .state import MissionState
 from .scan import DivotField
+from .stages import stages
 from .task_queue import TaskQueue
 from .w3w import W3WCache
 
@@ -51,11 +52,37 @@ agent = Agent(site, state, tasks, field)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    flights.loop = asyncio.get_running_loop()
     await sim.on_startup()
     tasks.charger.ensure_running()  # passive charging whenever the drone sits on the dock
     yield
     await tasks.charger.stop()
 
+
+class Flights:
+    """Starting flights, shared by the buttons and the agent (which runs in a
+    worker thread and schedules these on the app's loop)."""
+
+    loop: asyncio.AbstractEventLoop | None = None
+
+    async def start_sweep(self) -> dict:
+        if tasks.running:
+            raise RuntimeError("The task queue is running. Abort it first.")
+        route = state.route()
+        if not route:
+            raise ValueError("Preview a path first.")
+        field.start_scan(route["waypoints"])
+        return {"route_m": round(route["total_m"])}
+
+    async def start_confirm(self, sensor: str | None) -> dict:
+        if field.scanning:
+            raise RuntimeError("A sweep is flying. Run the queue after it lands.")
+        tasks.start(sensor)
+        return {"sensor": tasks.sensor, "suspects": sum(t.status == "pending" for t in tasks.tasks.values())}
+
+
+flights = Flights()
+agent.flights = flights
 
 app = FastAPI(title="Drone Mission Planner (M1 demo)", lifespan=lifespan)
 
@@ -160,14 +187,14 @@ async def flight_event(req: FlightEventReq) -> dict:
     if key in _reported:
         raise HTTPException(409, "Already reported")
     _reported.add(key)
-    return await _agent_turn(agent.flight_report(req.kind, facts))
+    return await _agent_turn(agent.flight_report(req.kind, facts), from_user=False)
 
 
-async def _agent_turn(text: str) -> dict:
+async def _agent_turn(text: str, from_user: bool = True) -> dict:
     if not config.ANTHROPIC_API_KEY:
         raise HTTPException(503, "The agent needs ANTHROPIC_API_KEY in backend/.env. Restart the backend after adding it.")
     try:
-        out = await run_in_threadpool(agent.chat, text)
+        out = await run_in_threadpool(agent.chat, text, from_user)
     except anthropic.AuthenticationError:
         raise HTTPException(502, "Claude rejected the API key. Check ANTHROPIC_API_KEY in backend/.env.")
     except anthropic.NotFoundError:
@@ -204,7 +231,7 @@ class DivotReq(BaseModel):
 
 
 def queue_snapshot() -> dict:
-    return {**tasks.snapshot(), "field": field.snapshot()}
+    return {**tasks.snapshot(), "field": field.snapshot(), "stages": stages(field, tasks, state, site)}
 
 
 @app.get("/api/queue")
@@ -219,6 +246,7 @@ class PlacedReq(BaseModel):
     count: int = Field(default=10, ge=1, le=200)
     areas: list[int] | None = None
     seed: int | None = None
+    clutter: float = Field(default=0.4, ge=0, le=3)  # scatter: clutter pieces per mine
 
 
 @app.post("/api/field/divots")
@@ -233,7 +261,7 @@ def field_divots(req: PlacedReq) -> dict:
         field.clear()
     else:
         try:
-            field.scatter(req.count, req.areas, req.seed)
+            field.scatter(req.count, req.areas, req.seed, req.clutter)
         except ValueError as e:
             raise HTTPException(400, str(e))
     return queue_snapshot()
@@ -257,13 +285,17 @@ def queue_clear() -> dict:
     return queue_snapshot()
 
 
+class RunReq(BaseModel):
+    sensor: Literal["magnetometer", "gpr"] | None = None  # the confirm sensor; None keeps the current one
+
+
 @app.post("/api/queue/run")
-async def queue_run() -> dict:
-    if field.scanning:
-        raise HTTPException(409, "A sweep is flying. Run the queue after it lands.")
+async def queue_run(req: RunReq | None = None) -> dict:
+    """Fly the confirm run: swap to the sensor on the dock if needed, then visit
+    every suspect without a reading from it, in legs with charge stops."""
     try:
-        tasks.start()
-    except RuntimeError as e:
+        await flights.start_confirm(req.sensor if req else None)
+    except (RuntimeError, ValueError) as e:
         raise HTTPException(409, str(e))
     return queue_snapshot()
 
@@ -282,16 +314,13 @@ async def fly() -> dict:
     """Fly the previewed path as a sweep: the camera is always on and finds
     any placed divots under it (scan.py). It waits on the dock only if the
     pack is short of this flight plus the reserve."""
-    if tasks.running:
-        raise HTTPException(409, "The task queue is running. Abort it first.")
-    route = state.route()
-    if not route:
-        raise HTTPException(400, "Preview a path first.")
     try:
-        field.start_scan(route["waypoints"])
+        r = await flights.start_sweep()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     except RuntimeError as e:
         raise HTTPException(409, str(e))
-    return {"ok": True, "route_m": round(route["total_m"])}
+    return {"ok": True, **r}
 
 
 @app.post("/api/abort")

@@ -93,7 +93,7 @@ def test_flight_report_is_sent_once_per_flight(monkeypatch):
 
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "x")
     sent: list[str] = []
-    monkeypatch.setattr(main.agent, "chat", lambda text: sent.append(text) or {"reply": "ok", "actions": []})
+    monkeypatch.setattr(main.agent, "chat", lambda text, from_user=True: sent.append(text) or {"reply": "ok", "actions": []})
     monkeypatch.setattr(main.field, "scanning", False)
     monkeypatch.setattr(main.field, "last_scan", {"index": 99, "found": 3, "not_covered": 0, "aborted": False})
     with TestClient(app) as c:

@@ -32,7 +32,7 @@ def test_place_scan_then_repair(monkeypatch):
         c.post("/api/queue/clear")
         c.post("/api/field/divots", json={"op": "clear"})
         c.post("/api/selection", json={"op": "clear"})  # other tests share the app's state
-        s = c.post("/api/field/divots", json={"op": "scatter", "count": 5, "areas": [1], "seed": 3}).json()
+        s = c.post("/api/field/divots", json={"op": "scatter", "count": 5, "areas": [1], "seed": 3, "clutter": 0}).json()
         # One placed by hand off the area we scan: in the east field.
         lon, lat = appmain.site.frame.to_lonlat(*appmain.site.areas[2].geom.representative_point().coords[0])
         s = c.post("/api/field/divots", json={"op": "add", "points": [[lon, lat]]}).json()

@@ -31,6 +31,7 @@ have what you need:
 | [Agent](concepts/agent.md) | How Claude drives the planner through tool calls, and what it is not allowed to do |
 | [ArduPilot SITL and MAVLink missions](concepts/sitl.md) | How a route becomes an ArduPilot mission, how it is uploaded and flown on SITL, and how to run it headless or as a demo |
 | [Flight dashboard](concepts/dashboard.md) | The movable panels, what each instrument shows and where it comes from in MAVLink, and what stays in QGroundControl |
+| [Sensors, swaps and the survey plan](concepts/sensors.md) | What each sensor sees, the sweep then confirm stages, the dock swap, and how readings move a suspect's probability |
 | [Task queue, legs and charge stops](concepts/task-queue.md) | Fake divots as tasks, the energy model, splitting the queue into legs that each fit on a battery, charging on the dock, and the boundary between the planner and the vehicle |
 | [Design decisions](decisions.md) | A short log of decisions that shaped the project, with the reasons and alternatives |
 
@@ -114,6 +115,7 @@ assistants alike.
 | `frontend/src/layout.ts`, `panels.ts`, `hud.ts`, panel contents in `frontend/index.html`, `backend/app/vitals.py`, telemetry fields in `sim.py` or `sitl_drone.py` | [Flight dashboard](concepts/dashboard.md) |
 | `backend/app/tasks.py`, `energy.py`, `charge_plan.py`, `vehicle.py`, `task_queue.py`, `start_leg`/`leg_progress`/`recharge` in `sim.py` or `sitl_drone.py`, `build_leg_mission`, `backend/app/scan.py`, `backend/tools/fly_queue.py`, `frontend/src/tasks.ts` | [Task queue, legs and charge stops](concepts/task-queue.md) |
 | Hardware: a flight-controller port, a device, a radio link, a power rail, the dock; or a new backend module or external service | [System block diagram](system-block-diagram.md), and the [system overview](system-overview.md) if a reader-facing part changes |
+| `backend/app/sensors.py`, `backend/app/stages.py`, the Plan panel's stages in `frontend/src/tasks.ts` | [Sensors, swaps and the survey plan](concepts/sensors.md) |
 | A new concept with no page yet (for example sorties, charging, SITL) | A new page in `concepts/` with the same three sections, linked from the table above |
 | A choice between real alternatives that someone would ask about later | A new entry in [decisions](decisions.md) (add new entries, never rewrite old ones) |
 | New terms | The glossary above |

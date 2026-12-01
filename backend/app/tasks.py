@@ -14,7 +14,7 @@ once if it can't be reached on one battery.
 from __future__ import annotations
 
 import random
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Literal
 
 from shapely.geometry import Point
@@ -39,11 +39,14 @@ class Task:
     attempts: int = 0
     leg: int | None = None  # the leg that flew it (done) or will fly it next (pending)
     note: str = ""
+    p_mine: float = 0.5  # probability this suspect is a mine; each sensor reading moves it (sensors.update)
+    readings: list[dict] = field(default_factory=list)  # {"sensor", "positive", "p_after"} in order
+    sensor: str | None = None  # the confirm sensor of the run that this status is about
 
     def to_json(self, site: Site) -> dict:
         lon, lat = site.frame.to_lonlat(self.x, self.y)
         d = asdict(self)
-        d.update(x=round(self.x, 2), y=round(self.y, 2), lon=lon, lat=lat)
+        d.update(x=round(self.x, 2), y=round(self.y, 2), lon=lon, lat=lat, p_mine=round(self.p_mine, 3))
         return d
 
 

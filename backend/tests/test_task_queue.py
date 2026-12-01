@@ -1,3 +1,4 @@
+import pytest
 import asyncio
 import dataclasses
 import time
@@ -77,6 +78,7 @@ def _run_queue(model: EnergyModel, n: int, seed: int, abort_after_s: float | Non
         sim = DroneSim(SITE.frame, vehicle or model)
         q = TaskQueue(SITE, sim, model)
         q.generate(n, areas=areas, seed=seed)
+        q.rack.mounted = "magnetometer"  # already carrying it: these tests are about the legs, not the swap
         q.start()
         t0 = time.monotonic()
         while q.running:
@@ -146,3 +148,37 @@ def test_queue_api(monkeypatch):
             time.sleep(0.1)
         assert s["phase"] == "done" and s["counts"]["done"] == 6, s["message"]
         assert c.post("/api/queue/clear").json()["tasks"] == []
+
+
+def test_confirm_runs_swap_sensors_and_update_probabilities(monkeypatch):
+    """Magnetometer then GPR over the same suspects: a swap before each run, one
+    reading per sensor per suspect, and mines end up more likely than clutter."""
+    from app.sensors import SENSORS, update
+
+    monkeypatch.setattr(config, "SIM_SPEEDUP", 400.0)
+    model = dataclasses.replace(EnergyModel(), charge_speedup=1e6)
+
+    async def go() -> TaskQueue:
+        q = TaskQueue(SITE, DroneSim(SITE.frame, model), model)
+        q.generate(10, areas=[2], seed=2)
+        assert q.rack.mounted == "thermal" and q.next_sensor() == "magnetometer"
+        for sensor in ("magnetometer", "gpr"):
+            q.start(sensor)
+            while q.running:
+                await asyncio.sleep(0.05)
+            assert q.phase == "done", q.message
+            assert q.rack.mounted == sensor
+        return q
+
+    q = asyncio.run(go())
+    assert q.rack.swaps == 2 and q.next_sensor() is None
+    with pytest.raises(RuntimeError):
+        q.start("gpr")  # every suspect already has a GPR reading
+    for t in q.tasks.values():
+        assert [r["sensor"] for r in t.readings] == ["magnetometer", "gpr"]
+        p = 0.5
+        for r in t.readings:
+            p = update(p, SENSORS[r["sensor"]], r["positive"])
+        assert abs(p - t.p_mine) < 1e-9
+    # A positive reading always raises the probability, a negative one lowers it.
+    assert update(0.5, SENSORS["gpr"], True) > 0.5 > update(0.5, SENSORS["gpr"], False)
