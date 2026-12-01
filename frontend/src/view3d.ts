@@ -349,9 +349,9 @@ export class Flight3D implements CustomLayerInterface {
   }
 
   /** Start Google 3D tiles (opens one session). Call once, the first time a 3D view is shown. */
-  enablePhotoreal(apiKey: string): Photoreal {
+  enablePhotoreal(apiKey: string, groundEllipsoidM: number): Photoreal {
     if (!this.photoreal) {
-      this.photoreal = new Photoreal(apiKey, this.frame.lat0, this.frame.lon0);
+      this.photoreal = new Photoreal(apiKey, this.frame.lat0, this.frame.lon0, groundEllipsoidM);
       this.photoreal.tiles.addEventListener("needs-update", () => this.map?.triggerRepaint());
       this.photoreal.tiles.addEventListener("load-model", () => this.map?.triggerRepaint());
       this.scene.add(this.photoreal.group);

@@ -11,7 +11,7 @@ export interface AreaSummary {
 
 export interface SiteInfo {
   name: string;
-  dock: { lat: number; lon: number; alt_m: number; label: string };
+  dock: { lat: number; lon: number; alt_m: number; ellipsoid_m: number; label: string };
   frame: { lat0: number; lon0: number; cell_m: number };
   cell_bounds: [number, number, number, number];
   areas: AreaSummary[];

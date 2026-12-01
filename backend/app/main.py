@@ -21,7 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from . import config
 from .agent import Agent
 from .buildings import Buildings
-from .survey_site import DOCK_ALT_M, DOCK_LABEL, DOCK_LAT, DOCK_LON, Site
+from .survey_site import DOCK_ALT_M, DOCK_GEOID_M, DOCK_LABEL, DOCK_LAT, DOCK_LON, Site
 from .geo import CELL_M
 from .sim import DroneSim
 from .sitl_drone import SitlDrone
@@ -76,7 +76,7 @@ class ChatReq(BaseModel):
 def get_site() -> dict:
     return {
         "name": site.name,
-        "dock": {"lat": DOCK_LAT, "lon": DOCK_LON, "alt_m": DOCK_ALT_M, "label": DOCK_LABEL},
+        "dock": {"lat": DOCK_LAT, "lon": DOCK_LON, "alt_m": DOCK_ALT_M, "ellipsoid_m": DOCK_ALT_M + DOCK_GEOID_M, "label": DOCK_LABEL},
         "frame": {"lat0": site.frame.lat0, "lon0": site.frame.lon0, "cell_m": CELL_M},
         "cell_bounds": site.cell_bounds,
         "areas": site.area_summary(),
