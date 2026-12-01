@@ -3,8 +3,8 @@
 from types import SimpleNamespace as NS
 
 from app.agent import Agent
-from app.course import Course
 from app.state import MissionState
+from app.survey_site import Site
 
 
 def _usage():
@@ -26,22 +26,22 @@ class FakeMessages:
         return NS(content=content, stop_reason=stop, usage=_usage())
 
 
-def test_survey_hole_4_flow():
-    course = Course()
-    state = MissionState(course)
-    agent = Agent(course, state)
+def test_survey_whole_field_flow():
+    site = Site()
+    state = MissionState(site)
+    agent = Agent(site, state)
     fake = FakeMessages([
         ([NS(type="thinking", thinking="", signature="x"),
-          _tool("t1", "select_area", {"hole": 4, "feature": "fairway"}),
-          _tool("t2", "focus_map", {"hole": 4})], "tool_use"),
+          _tool("t1", "select_area", {"areas": [1, 2]}),
+          _tool("t2", "focus_map", {"areas": [1, 2]})], "tool_use"),
         ([_tool("t3", "preview_path", {})], "tool_use"),
-        ([NS(type="text", text="Selected hole 4's fairway.")], "end_turn"),
+        ([NS(type="text", text="Selected the whole field.")], "end_turn"),
     ])
     agent._client = NS(messages=fake)
 
-    out = agent.chat("survey the fairway on hole 4")
+    out = agent.chat("survey the whole field")
 
-    assert out["reply"] == "Selected hole 4's fairway."
+    assert out["reply"] == "Selected the whole field."
     assert [t["name"] for t in out["tool_calls"]] == ["select_area", "focus_map", "preview_path"]
     assert all(t["ok"] for t in out["tool_calls"])
     kinds = [a["type"] for a in out["actions"]]
@@ -55,15 +55,15 @@ def test_survey_hole_4_flow():
     assert fake.calls[0]["model"] == config.AGENT_MODEL
 
 
-def test_bad_hole_reports_error_and_history_survives_api_failure():
-    course = Course()
-    agent = Agent(course, MissionState(course))
+def test_bad_area_reports_error_and_history_survives_api_failure():
+    site = Site()
+    agent = Agent(site, MissionState(site))
     fake = FakeMessages([
-        ([_tool("t1", "select_area", {"hole": 14, "feature": "fairway"})], "tool_use"),
-        ([NS(type="text", text="Hole 14 isn't available.")], "end_turn"),
+        ([_tool("t1", "select_area", {"areas": [7]})], "tool_use"),
+        ([NS(type="text", text="Area 7 isn't on this site.")], "end_turn"),
     ])
     agent._client = NS(messages=fake)
-    out = agent.chat("survey hole 14")
+    out = agent.chat("survey area 7")
     assert out["tool_calls"][0]["ok"] is False
     n = len(agent.messages)
 
@@ -84,26 +84,27 @@ def test_plan_scan_and_repair_tools():
     from app.sim import DroneSim
     from app.task_queue import TaskQueue
 
-    course = Course()
-    state = MissionState(course)
-    sim = DroneSim(course.frame)
-    q = TaskQueue(course, sim)
-    field = DivotField(course, q, sim)
-    field.scatter(4, holes=[3], seed=1)
-    agent = Agent(course, state, q, field)
+    site = Site()
+    state = MissionState(site)
+    sim = DroneSim(site.frame)
+    q = TaskQueue(site, sim)
+    field = DivotField(site, q, sim)
+    field.scatter(4, areas=[2], seed=1)
+    agent = Agent(site, state, q, field)
     actions = []
-    out = agent.run_tool("plan_scan", {"holes": [2, 3]}, actions)
-    assert out["holes"] == [2, 3] and out["route_m"] > 0 and isinstance(out["fits_one_battery"], bool)
-    assert [p["hole"] for p in out["per_hole"]] == [2, 3]
+    out = agent.run_tool("plan_scan", {"areas": [1, 2]}, actions)
+    assert out["areas"] == [1, 2] and out["route_m"] > 0 and isinstance(out["fits_one_battery"], bool)
+    assert [p["area"] for p in out["per_area"]] == [1, 2]
     assert state.route() is not None and {a["type"] for a in actions} == {"preview", "focus"}
-    # Many holes in one scan: too much for one battery, and the tool says so.
-    big = agent.run_tool("plan_scan", {"holes": list(range(1, 10))}, [])
-    assert big["fits_one_battery"] is False and big["est_mah"] > big["usable_mah_per_battery"]
+    # The whole field is too much for one battery by the placeholder model, and the tool says so;
+    # each area on its own fits.
+    assert out["fits_one_battery"] is False and out["est_mah"] > out["usable_mah_per_battery"]
+    assert all(p["mah"] <= out["usable_mah_per_battery"] for p in out["per_area"])
     # The agent sees what was found, never where the hidden divots are or how many were missed.
     brief = agent.run_tool("get_tasks", {}, [])
-    assert brief["scan"] == {"scans_flown": 0, "scanning": False, "divots_found": 0}
+    assert brief["scan"] == {"scans_flown": 0, "scanning": False, "suspects_found": 0}
     assert "placed" not in str(brief)
     q.add_found(50.0, 50.0, None)
-    rep = agent.run_tool("plan_repair", {}, [])
+    rep = agent.run_tool("plan_confirm", {}, [])
     assert rep["counts"]["pending"] == 1 and len(rep["legs"]) == 1
-    assert "error" in agent.run_tool("plan_scan", {"holes": [12]}, [])
+    assert "error" in agent.run_tool("plan_scan", {"areas": [12]}, [])

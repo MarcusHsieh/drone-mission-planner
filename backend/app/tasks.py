@@ -1,9 +1,9 @@
-"""Point tasks for the drone to visit, starting with fake golf divots.
+"""Point tasks for the drone to visit, starting with fake divots.
 
-A task is a spot on the course that the drone flies to, works at for a while
+A task is a spot on the site that the drone flies to, works at for a while
 (descend, hold, climb back), and marks done. In simulation the work is a
 hover; on the real drone it would be whatever the payload does (inspect,
-photograph, fill). Divots are generated at random inside the OSM fairways so
+photograph, fill). Divots are generated at random inside the survey areas so
 there is a realistic queue to plan without field data.
 
 Status: pending -> active -> done, or failed. A task goes back to pending if
@@ -20,7 +20,7 @@ from typing import Literal
 from shapely.geometry import Point
 from shapely.ops import unary_union
 
-from .course import Course
+from .survey_site import Site
 
 Status = Literal["pending", "active", "done", "failed"]
 MAX_ATTEMPTS = 2
@@ -33,48 +33,47 @@ class Task:
     kind: str
     x: float
     y: float
-    hole: int | None
+    area: int | None
     service_s: float
     status: Status = "pending"
     attempts: int = 0
     leg: int | None = None  # the leg that flew it (done) or will fly it next (pending)
     note: str = ""
 
-    def to_json(self, course: Course) -> dict:
-        lon, lat = course.frame.to_lonlat(self.x, self.y)
+    def to_json(self, site: Site) -> dict:
+        lon, lat = site.frame.to_lonlat(self.x, self.y)
         d = asdict(self)
         d.update(x=round(self.x, 2), y=round(self.y, 2), lon=lon, lat=lat)
         return d
 
 
 def generate_divots(
-    course: Course,
+    site: Site,
     count: int,
-    holes: list[int] | None = None,
+    areas: list[int] | None = None,
     seed: int | None = None,
     service_s: float = 15.0,
     start_index: int = 1,
 ) -> list[Task]:
-    """`count` fake divots at random spots inside the fairways of `holes`
-    (all holes with a fairway if None), spread by fairway area."""
+    """`count` fake divots at random spots inside the survey `areas`
+    (all areas if None), spread by area size."""
     rng = random.Random(seed)
-    ids = [h for h in (holes or sorted(course.holes)) if h in course.holes and course.holes[h].fairway is not None]
+    ids = [a for a in (areas or sorted(site.areas)) if a in site.areas]
     if not ids:
-        raise ValueError("None of those holes has a fairway in the course data")
-    areas = unary_union([course.holes[h].fairway for h in ids])
-    minx, miny, maxx, maxy = areas.bounds
+        raise ValueError(f"No such survey area. Areas: {sorted(site.areas)}")
+    region = unary_union([site.areas[a].geom for a in ids])
+    minx, miny, maxx, maxy = region.bounds
     pts: list[tuple[float, float]] = []
     tries = 0
     while len(pts) < count and tries < count * 500:
         tries += 1
         x, y = rng.uniform(minx, maxx), rng.uniform(miny, maxy)
-        if not areas.contains(Point(x, y)):
+        if not region.contains(Point(x, y)):
             continue
         if any((x - a) ** 2 + (y - b) ** 2 < MIN_SPACING_M**2 for a, b in pts):
             continue
         pts.append((x, y))
     out = []
     for k, (x, y) in enumerate(pts):
-        hole = next((h for h in ids if course.holes[h].fairway.contains(Point(x, y))), None)
-        out.append(Task(id=f"D{start_index + k:02d}", kind="divot", x=x, y=y, hole=hole, service_s=service_s))
+        out.append(Task(id=f"D{start_index + k:02d}", kind="suspect", x=x, y=y, area=site.area_at(x, y), service_s=service_s))
     return out

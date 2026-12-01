@@ -9,7 +9,7 @@
     <div id="app">
       <header id="topbar">
         <div class="title">Drone Mission Planner</div>
-        <div class="subtitle" id="course-name">Loading course…</div>
+        <div class="subtitle" id="site-name">Loading site…</div>
         <div id="topbar-status"></div>
         <div class="topbar-actions">
           <div id="panels-menu-wrap">
@@ -62,7 +62,7 @@
         <div id="chat-log"></div>
         <div id="suggestions"></div>
         <form id="chat-form">
-          <input id="chat-input" autocomplete="off" placeholder="Ask the agent, e.g. survey the fairway on hole 4" />
+          <input id="chat-input" autocomplete="off" placeholder="Ask the agent, e.g. survey the west field" />
           <button type="submit" id="chat-send">Send</button>
         </form>
       </div>
@@ -81,24 +81,24 @@
         <div class="panel-sub"><span class="chip warn" id="drone-chip">Simulated</span></div>
         <div id="drone"></div>
         <div class="row">
-          <button id="btn-fly" title="Fly the previewed path with the camera on. Any placed divots that pass under it become tasks.">Fly survey</button>
+          <button id="btn-fly" title="Fly the previewed path with the camera on. Any hidden targets that pass under it become suspects.">Fly survey</button>
           <button id="btn-abort" class="danger">Abort (return to dock)</button>
         </div>
       </div>
 
       <div data-panel="tasks" class="panel-body pad" id="tasks-panel">
-        <div class="panel-sub">Divots for the survey to find</div>
+        <div class="panel-sub">Hidden targets for the sweep to find (simulated surface-laid objects)</div>
         <div class="row tasks-gen">
-          <button id="btn-place" class="small ghost" title="Click the map to place hidden divots; click one again to remove it">Place on map</button>
-          <button id="btn-scatter" class="small ghost" title="Scatter 10 hidden divots on hole 1's fairway">Scatter 10 on hole 1</button>
+          <button id="btn-place" class="small ghost" title="Click the map to place hidden targets; click one again to remove it">Place on map</button>
+          <button id="btn-scatter" class="small ghost" title="Scatter 10 hidden targets in area 1 (west field)">Scatter 10 in area 1</button>
           <button id="btn-placed-clear" class="small ghost">Clear placed</button>
         </div>
         <div id="field-status" class="muted small"></div>
         <div class="panel-sub" style="margin-top:12px">Or skip the survey</div>
         <div class="row tasks-gen">
-          <label>Divots <input id="divot-count" type="number" min="1" max="200" value="20" /></label>
-          <label title="Comma-separated hole numbers, or empty for every hole">Holes <input id="divot-holes" placeholder="all" value="1" /></label>
-          <button id="btn-divots" class="small ghost" title="Add known divot tasks directly, without a survey">Generate tasks</button>
+          <label>Suspects <input id="divot-count" type="number" min="1" max="200" value="20" /></label>
+          <label title="Comma-separated area numbers, or empty for every area">Areas <input id="divot-areas" placeholder="all" value="1" /></label>
+          <button id="btn-divots" class="small ghost" title="Add suspects directly, without a sweep">Generate tasks</button>
         </div>
         <div class="row">
           <button id="btn-queue-run">Run queue</button>

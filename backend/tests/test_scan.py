@@ -32,21 +32,20 @@ def test_place_scan_then_repair(monkeypatch):
         c.post("/api/queue/clear")
         c.post("/api/field/divots", json={"op": "clear"})
         c.post("/api/selection", json={"op": "clear"})  # other tests share the app's state
-        s = c.post("/api/field/divots", json={"op": "scatter", "count": 5, "holes": [1], "seed": 3}).json()
-        # One placed by hand far off any fairway we scan: hole 9's tee area.
-        h9 = appmain.course.holes[9].line.coords[0]
-        lon, lat = appmain.course.frame.to_lonlat(*h9)
+        s = c.post("/api/field/divots", json={"op": "scatter", "count": 5, "areas": [1], "seed": 3}).json()
+        # One placed by hand off the area we scan: in the east field.
+        lon, lat = appmain.site.frame.to_lonlat(*appmain.site.areas[2].geom.representative_point().coords[0])
         s = c.post("/api/field/divots", json={"op": "add", "points": [[lon, lat]]}).json()
         assert len(s["field"]["placed"]) == 6 and s["tasks"] == []  # hidden: no tasks yet
         assert c.post("/api/fly").status_code == 400  # no route yet
-        cells = appmain.course.feature_cells(1, "fairway")
+        cells = appmain.site.area_cells(1)
         c.post("/api/selection", json={"op": "set", "cells": [list(x) for x in cells]})
         c.post("/api/preview", json={})
         assert c.post("/api/fly").status_code == 200
         assert c.post("/api/queue/run").status_code == 409  # scan flying
         s = _wait(c, lambda s: not s["field"]["scanning"] and s["field"]["last_scan"])
         f = s["field"]
-        # Every divot under the camera is found (no simulated misses); hole 9's is never under the camera.
+        # Every divot under the camera is found (no simulated misses); the east field's is never under the camera.
         assert f["last_scan"]["not_covered"] >= 1
         assert all(d["found_task"] for d in f["placed"] if d["seen"])
         found = [d for d in f["placed"] if d["found_task"]]
@@ -61,19 +60,16 @@ def test_place_scan_then_repair(monkeypatch):
         c.post("/api/selection", json={"op": "clear"})
 
 
-def test_fairway_scan_covers_every_piece_on_every_hole():
-    # Collars around greens and other scraps are scanned too: no part of any
-    # hole's fairway is outside the camera footprint along the planned route.
+def test_area_scan_covers_every_area():
+    # No part of any survey area is outside the camera footprint along the planned route.
     from app import planner
     from app.state import MissionState
 
-    course = appmain.course
+    site = appmain.site
     half = scan.footprint_m(planner.ALTITUDE_M) / 2
-    for h, hole in course.holes.items():
-        if hole.fairway is None:
-            continue
-        s = MissionState(course)
-        s.edit("add", course.feature_cells(h, "fairway"))
+    for aid, area in site.areas.items():
+        s = MissionState(site)
+        s.edit("add", site.area_cells(aid))
         s.preview()
         seen = LineString(s.route()["waypoints"]).buffer(half)
-        assert hole.fairway.difference(seen).area < 1.0, f"hole {h}"
+        assert area.geom.difference(seen).area < 1.0, f"area {aid}"

@@ -19,10 +19,10 @@ export interface PanelDef {
 }
 
 export const PANELS: PanelDef[] = [
-  { id: "map", title: "Map", hint: "Course, selection, route and the drone (2D, 3D, chase)" },
+  { id: "map", title: "Map", hint: "Site, selection, route and the drone (2D, 3D, chase)" },
   { id: "agent", title: "Agent", hint: "Ask Claude to select and plan" },
   { id: "selection", title: "Selection", hint: "Selected groups and the route preview" },
-  { id: "tasks", title: "Tasks", hint: "Divot task queue: legs, charge stops, task status" },
+  { id: "tasks", title: "Tasks", hint: "Suspect queue: confirm legs, charge stops, status" },
   { id: "flight", title: "Flight", hint: "Fly, abort, mode, mission progress" },
   { id: "hud", title: "Attitude", hint: "Artificial horizon, heading, speed, altitude, climb" },
   { id: "battery", title: "Battery", hint: "Voltage, current, mAh used, time left" },

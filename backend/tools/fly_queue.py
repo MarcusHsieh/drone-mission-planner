@@ -2,11 +2,11 @@
 
     cd backend
     uv run python -m tools.fly_queue --divots 20 --seed 1
-    uv run python -m tools.fly_queue --divots 8 --holes 1 2 3 --charge-speedup 1000
-    uv run python -m tools.fly_queue --divots 8 --scan-holes 1 --charge-speedup 1000
+    uv run python -m tools.fly_queue --divots 8 --areas 1 2 --charge-speedup 1000
+    uv run python -m tools.fly_queue --divots 8 --scan-areas 1 --charge-speedup 1000
 
-With --scan-holes the divots are placed hidden on those holes' fairways, the
-agent's plan_scan tool plans a scan of the same holes, the scan flies, and the
+With --scan-areas the divots are placed hidden in those survey areas, the
+agent's plan_scan tool plans a scan of the same areas, the scan flies, and the
 queue repairs only what the scan found (the scan-then-repair flow).
 
 It generates fake divots, plans legs with charge stops, and flies every leg on
@@ -27,7 +27,7 @@ import sys
 import time
 
 from app import config
-from app.course import Course
+from app.survey_site import Site
 from app.agent import Agent
 from app.energy import EnergyModel
 from app.scan import DivotField
@@ -39,25 +39,25 @@ LAND_TOLERANCE_M = 3.0
 
 
 async def run(args) -> dict:
-    course = Course()
+    site = Site()
     model = EnergyModel.from_env()
     if args.charge_speedup:
         model = dataclasses.replace(model, charge_speedup=args.charge_speedup)
-    drone = SitlDrone(course.frame, args.connection)
+    drone = SitlDrone(site.frame, args.connection)
     await drone.on_startup()
     deadline = time.monotonic() + 60
     while not drone.connected:
         if time.monotonic() > deadline:
             raise SystemExit(f"No MAVLink heartbeat from {args.connection} after 60 s. Is SITL running?")
         await asyncio.sleep(0.5)
-    q = TaskQueue(course, drone, model)
+    q = TaskQueue(site, drone, model)
     q.charger.ensure_running()  # passive charging on the dock, as in the app
     scan_report = None
-    if args.scan_holes:
-        field = DivotField(course, q, drone, seed=args.seed)
-        field.scatter(args.divots, args.scan_holes, args.seed)
-        state = MissionState(course)
-        plan = Agent(course, state, q, field).run_tool("plan_scan", {"holes": args.scan_holes}, [])
+    if args.scan_areas:
+        field = DivotField(site, q, drone, seed=args.seed)
+        field.scatter(args.divots, args.scan_areas, args.seed)
+        state = MissionState(site)
+        plan = Agent(site, state, q, field).run_tool("plan_scan", {"areas": args.scan_areas}, [])
         print(f"Scan plan: {plan}", flush=True)
         if "error" in plan:
             raise SystemExit(plan["error"])
@@ -73,7 +73,7 @@ async def run(args) -> dict:
         if not q.tasks:
             raise SystemExit("The scan found nothing to repair")
     else:
-        q.generate(args.divots, args.holes, args.seed, service_s=args.service_s)
+        q.generate(args.divots, args.areas, args.seed, service_s=args.service_s)
     plan0 = q.snapshot()
     planned_legs = len(plan0["legs"])
     print(f"{len(plan0['tasks'])} divots, planned {planned_legs} legs:", flush=True)
@@ -122,9 +122,9 @@ async def run(args) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--divots", type=int, default=20)
-    ap.add_argument("--holes", type=int, nargs="*", default=None)
+    ap.add_argument("--areas", type=int, nargs="*", default=None)
     ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--scan-holes", type=int, nargs="*", default=None, help="place the divots hidden on these holes and find them with a scan first")
+    ap.add_argument("--scan-areas", type=int, nargs="*", default=None, help="place the divots hidden in these areas and find them with a scan first")
     ap.add_argument("--service-s", type=float, default=15.0)
     ap.add_argument("--charge-speedup", type=float, default=None, help="override CHARGE_SPEEDUP for a quick run")
     ap.add_argument("--connection", default=config.SITL_CONNECTION)

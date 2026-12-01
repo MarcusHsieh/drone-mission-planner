@@ -17,10 +17,10 @@ from app import config
 pytestmark = pytest.mark.skipif(not os.getenv("SITL_TEST"), reason="set SITL_TEST=1 with ArduPilot SITL running")
 
 
-def test_fly_hole_2_fairway_on_sitl():
+def test_fly_east_field_on_sitl():
     from tools.fly_sitl import fly
 
-    r = fly(hole=2, feature="fairway", connection=config.SITL_CONNECTION, timeout_s=900, quiet=False)
+    r = fly(area=2, connection=config.SITL_CONNECTION, timeout_s=900, quiet=False)
     print(r)
     assert r["phase"] == "DONE", r["message"]
     assert r["missed"] == [] and r["reached_in_order"]

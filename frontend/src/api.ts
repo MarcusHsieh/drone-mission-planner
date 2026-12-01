@@ -1,20 +1,20 @@
 export type LonLat = [number, number];
 
-export interface HoleSummary {
-  hole: number;
-  par: number;
-  length_m: number;
-  has_fairway: boolean;
-  fairway_area_m2: number;
-  fairway_cells: number;
+export interface AreaSummary {
+  area: number;
+  name: string;
+  area_m2: number;
+  size_m: [number, number];
+  cells: number;
+  distance_from_dock_m: number;
 }
 
-export interface CourseInfo {
+export interface SiteInfo {
   name: string;
-  dock: { lat: number; lon: number; label: string };
+  dock: { lat: number; lon: number; alt_m: number; label: string };
   frame: { lat0: number; lon0: number; cell_m: number };
   cell_bounds: [number, number, number, number];
-  holes: HoleSummary[];
+  areas: AreaSummary[];
   features: GeoJSON.FeatureCollection;
   agent: { model: string; configured: boolean };
   w3w_configured: boolean;
@@ -28,7 +28,7 @@ export interface Group {
   cell_count: number;
   area_m2: number;
   size_m: [number, number];
-  holes: number[];
+  areas: number[];
   center: LonLat;
   bounds: [number, number, number, number];
   farthest_from_dock_m: number;
@@ -146,7 +146,7 @@ export interface QueueTask {
   y: number;
   lon: number;
   lat: number;
-  hole: number | null;
+  area: number | null;
   service_s: number;
   status: TaskStatus;
   attempts: number;
@@ -202,7 +202,7 @@ export interface PlacedDivot {
   y: number;
   lon: number;
   lat: number;
-  hole: number | null;
+  area: number | null;
   found_task: string | null;
   found_error_m: number | null;
   seen: boolean;
@@ -240,7 +240,7 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
-  course: () => req<CourseInfo>("GET", "/api/course"),
+  site: () => req<SiteInfo>("GET", "/api/site"),
   state: () => req<MissionState>("GET", "/api/state"),
   select: (op: string, cells: [number, number][] = [], box?: [number, number, number, number]) =>
     req<MissionState>("POST", "/api/selection", { op, cells, box }),
@@ -254,11 +254,11 @@ export const api = {
   abort: () => req<{ ok: boolean }>("POST", "/api/abort"),
   messages: () => req<{ messages: LogMessage[] }>("GET", "/api/messages"),
   queue: () => req<QueueState>("GET", "/api/queue"),
-  divots: (count: number, holes: number[] | null, seed: number | null) =>
-    req<QueueState>("POST", "/api/queue/divots", { count, holes, seed }),
+  divots: (count: number, areas: number[] | null, seed: number | null) =>
+    req<QueueState>("POST", "/api/queue/divots", { count, areas, seed }),
   queueRun: () => req<QueueState>("POST", "/api/queue/run"),
   queueAbort: () => req<QueueState>("POST", "/api/queue/abort"),
   queueClear: () => req<QueueState>("POST", "/api/queue/clear"),
-  placed: (body: { op: "add" | "remove" | "clear" | "scatter"; points?: LonLat[]; ids?: string[]; count?: number; holes?: number[] | null }) =>
+  placed: (body: { op: "add" | "remove" | "clear" | "scatter"; points?: LonLat[]; ids?: string[]; count?: number; areas?: number[] | null }) =>
     req<QueueState>("POST", "/api/field/divots", body),
 };

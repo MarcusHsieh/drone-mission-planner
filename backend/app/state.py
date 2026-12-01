@@ -12,13 +12,13 @@ from dataclasses import dataclass, field
 from shapely.geometry import LineString, Point
 
 from . import planner
-from .course import Course
+from .survey_site import Site
 from .geo import CELL_M, Cell
 
 
 @dataclass
 class MissionState:
-    course: Course
+    site: Site
     cells: set[Cell] = field(default_factory=set)
     groups: dict[int, frozenset[Cell]] = field(default_factory=dict)
     previews: dict[int, planner.Preview] = field(default_factory=dict)
@@ -28,7 +28,7 @@ class MissionState:
     # -- edits ---------------------------------------------------------------
     def edit(self, op: str, cells: set[Cell]) -> int:
         """Apply add/remove/toggle/set. Returns how many cells changed."""
-        cells = {c for c in cells if self.course.in_bounds(c)}
+        cells = {c for c in cells if self.site.in_bounds(c)}
         with self.lock:
             before = set(self.cells)
             if op == "add":
@@ -118,9 +118,9 @@ class MissionState:
             "cell_count": len(cells),
             "area_m2": round(len(cells) * CELL_M * CELL_M),
             "size_m": [round(maxx - minx), round(maxy - miny)],
-            "holes": self.course.holes_touching(poly),
-            "center": self.course.frame.to_lonlat(c.x, c.y),
-            "bounds": self.course.lonlat_bounds(poly),
+            "areas": self.site.areas_touching(poly),
+            "center": self.site.frame.to_lonlat(c.x, c.y),
+            "bounds": self.site.lonlat_bounds(poly),
             "farthest_from_dock_m": round(far),
             "preview": None
             if p is None
@@ -134,7 +134,7 @@ class MissionState:
 
     def snapshot(self, include_cells: bool = True) -> dict:
         with self.lock:
-            frame = self.course.frame
+            frame = self.site.frame
             groups = []
             for gid in self.groups:
                 g = self.group_stats(gid)

@@ -4,14 +4,14 @@ import asyncio
 import dataclasses
 
 from app.charger import DockCharger, need_pct
-from app.course import Course
+from app.survey_site import Site
 from app.energy import EnergyModel
 from app.sim import DroneSim
 
 
 def _setup(speedup: float):
     model = dataclasses.replace(EnergyModel.from_env(), charge_speedup=speedup)
-    sim = DroneSim(Course().frame, energy=model)
+    sim = DroneSim(Site().frame, energy=model)
     return model, sim, DockCharger(sim, model)
 
 

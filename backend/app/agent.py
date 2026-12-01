@@ -15,37 +15,30 @@ from typing import Any
 import anthropic
 
 from . import config
-from .course import DEFAULT_CORRIDOR_M, Course
 from .energy import estimate_leg
 from .state import MissionState
+from .survey_site import Site
 
 log = logging.getLogger("agent")
 
-FEATURES = ["fairway", "green", "tees", "corridor"]
+AREA_IDS = {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1}
 
 TOOLS: list[dict[str, Any]] = [
     {
-        "name": "list_holes",
-        "description": "List holes 1-9 with par, length, and the size of each hole's mapped fairway. Use when you need course facts you don't already have.",
+        "name": "list_areas",
+        "description": "List the site's survey areas with their number, name, size, cell count and distance from the dock. Use when you need site facts you don't already have.",
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "select_area",
-        "description": (
-            "Add or remove one hole's course feature from the survey selection, as 3 m grid cells. "
-            "feature: 'fairway' (mapped fairway shape), 'green', 'tees' (all tee boxes), or "
-            "'corridor' (a strip along the hole's center line, tee to green; use only when asked for "
-            "the whole hole or a strip). Returns the resulting groups."
-        ),
+        "description": "Add or remove survey areas from the selection, as 3 m grid cells. Returns the resulting groups.",
         "input_schema": {
             "type": "object",
             "properties": {
-                "hole": {"type": "integer", "minimum": 1, "maximum": 9},
-                "feature": {"type": "string", "enum": FEATURES},
+                "areas": AREA_IDS,
                 "mode": {"type": "string", "enum": ["add", "remove"], "description": "Default add."},
-                "corridor_width_m": {"type": "number", "minimum": 6, "maximum": 120, "description": f"Only for 'corridor'. Default {DEFAULT_CORRIDOR_M:g}."},
             },
-            "required": ["hole", "feature"],
+            "required": ["areas"],
             "additionalProperties": False,
         },
     },
@@ -56,16 +49,16 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "get_groups",
-        "description": "Get the current groups of connected selected cells with their stats (cells, area, size, holes touched, preview path length and time if previewed) and the totals.",
+        "description": "Get the current groups of connected selected cells with their stats (cells, area, size, survey areas touched, preview path length and time if previewed) and the totals.",
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "focus_map",
-        "description": "Pan and zoom the user's map. Give a hole number, or group ids, or nothing to fit the whole selection.",
+        "description": "Pan and zoom the user's map. Give survey area numbers, or group ids, or nothing to fit the whole selection.",
         "input_schema": {
             "type": "object",
             "properties": {
-                "hole": {"type": "integer", "minimum": 1, "maximum": 9},
+                "areas": AREA_IDS,
                 "group_ids": {"type": "array", "items": {"type": "integer"}},
             },
             "additionalProperties": False,
@@ -74,34 +67,31 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "plan_scan",
         "description": (
-            "Plan a scan run that looks for divots: replaces the selection with the given holes' feature "
-            "(default fairway), plans the coverage path, focuses the map, and estimates the energy against one "
-            "battery. Returns the route, whether it fits on one battery, and the estimate per hole so you can split "
-            "a scan that doesn't fit. The user starts the scan with the Scan button."
+            "Plan a sweep (scan run) that looks for suspect objects: replaces the selection with the given survey areas, "
+            "plans the coverage path, focuses the map, and estimates the energy against one battery. Returns the "
+            "route, whether it fits on one battery, and the estimate per area so you can split a scan that doesn't "
+            "fit. The user starts the scan with the Fly survey button."
         ),
         "input_schema": {
             "type": "object",
-            "properties": {
-                "holes": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 9}, "minItems": 1},
-                "feature": {"type": "string", "enum": ["fairway", "green", "corridor"], "description": "Default fairway."},
-            },
-            "required": ["holes"],
+            "properties": {"areas": AREA_IDS},
+            "required": ["areas"],
             "additionalProperties": False,
         },
     },
     {
         "name": "get_tasks",
         "description": (
-            "The divot task queue and scan results: how many divots scans have found (never the hidden "
-            "placed divots or their positions), task counts by status, and the "
-            "planned repair legs with charge stops."
+            "The suspect task queue and sweep results: how many suspects sweeps have found (never the hidden "
+            "placed targets or their positions), task counts by status, and the "
+            "planned confirm legs with charge stops."
         ),
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
-        "name": "plan_repair",
+        "name": "plan_confirm",
         "description": (
-            "Re-plan the repair run for every pending task: legs that each fit on one battery, with charge stops "
+            "Re-plan the confirm run (a low revisit of each suspect) for every pending task: legs that each fit on one battery, with charge stops "
             "between them. Returns the legs (tasks, distance, time, predicted mAh, battery on landing, charge after) "
             "and the total. The user starts it with Run queue."
         ),
@@ -109,7 +99,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "preview_path",
-        "description": "Plan coverage passes over groups (split around doglegs and gaps, best sweep angle) and return length and estimated flight time. Omit group_ids to preview every group.",
+        "description": "Plan coverage passes over groups (split around concave corners and gaps, best sweep angle) and return length and estimated flight time. Omit group_ids to preview every group.",
         "input_schema": {
             "type": "object",
             "properties": {"group_ids": {"type": "array", "items": {"type": "integer"}}},
@@ -119,44 +109,44 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
-def system_prompt(course: Course) -> str:
-    holes = "\n".join(
-        f"- Hole {h['hole']}: par {h['par']}, {h['length_m']} m tee to green, fairway {h['fairway_area_m2']} m2"
-        for h in course.hole_summary()
+def system_prompt(site: Site) -> str:
+    areas = "\n".join(
+        f"- Area {a['area']} ({a['name']}): {a['area_m2']} m2, {a['size_m'][0]} x {a['size_m'][1]} m, {a['distance_from_dock_m']} m from the dock"
+        for a in site.area_summary()
     )
-    return f"""You are the mission-planning assistant in a drone survey app for {course.name}.
-The drone docks and charges at the hole 1 tee box. The map shows a 3 m grid anchored at the dock.
+    return f"""You are the mission-planning assistant in a drone survey app. The site is {site.name}.
+The drone docks and charges on the south edge of the field. The map shows a 3 m grid anchored at the dock.
 The user selects grid cells to survey; connected cells form numbered groups (Group 1, Group 2, ...).
 
-Course (holes 1-9 only; holes 10-18 are not available):
-{holes}
+Survey areas:
+{areas}
+"The field" or "the whole field" means every area.
 
 How to work:
 - Act through the tools. Never invent coordinates, areas, distances or times; quote the numbers tools return.
-- For a request like "survey the fairway on hole 4": select_area for that feature, focus_map on the hole, then preview_path, then reply.
+- For a request like "survey the west field": select_area for that area, focus_map on it, then preview_path, then reply.
 - "Add" means keep the existing selection. A new survey request that doesn't say "add" or "also" replaces it: call clear_selection first.
-- One hole's fairway can come out as more than one group when the mapped fairway has a gap (for example before the green). Say so briefly if it happens.
-- If a request is ambiguous or not possible (a hole outside 1-9, a feature that isn't mapped), say so instead of guessing.
+- If a request is ambiguous or not possible (an area that doesn't exist), say so instead of guessing.
 - Flights are started by the user with the Fly button; you cannot fly the drone.
 
-Divot scan and repair (the Tasks panel):
-- The user places divots on the map. Their positions are hidden from you and from the planner until a scan finds them.
-- A scan run flies a coverage path with the camera on. For "scan holes 2-4" call plan_scan. If it doesn't fit on one battery, say so and offer separate scans (use per_hole to group holes that fit). The user presses Scan.
-- Found divots become pending tasks. For "repair what we found" call plan_repair and report the legs and charge stops. The user presses Run queue.
+Sweep and confirm (the Tasks panel). The use case is surface-laid mine survey: the drone only detects and maps, it never touches anything.
+- The user places hidden targets on the map (simulated surface-laid objects). Their positions are hidden from you and from the planner until a sweep finds them.
+- A sweep flies a coverage path with the camera on. For "sweep the east field" or "scan the east field" call plan_scan. If it doesn't fit on one battery, say so and offer separate scans (use per_area to group areas that fit). The user presses Fly survey.
+- Found objects become suspects (pending tasks). For "confirm what we found" call plan_confirm and report the legs and charge stops. The user presses Run queue.
 - Use get_tasks for status. Battery numbers come from an uncalibrated placeholder model; call them estimates.
 
 Reply in plain text, 1 to 3 short sentences, using the numbers from the tools (area in m2, path length in m, time in minutes and seconds)."""
 
 
 class Agent:
-    def __init__(self, course: Course, state: MissionState, tasks=None, field=None) -> None:
-        self.course = course
+    def __init__(self, site: Site, state: MissionState, tasks=None, field=None) -> None:
+        self.site = site
         self.state = state
         self.tasks = tasks  # task_queue.TaskQueue, for the divot tools
         self.field = field  # scan.DivotField
         self.messages: list[dict[str, Any]] = []
         self.lock = threading.Lock()
-        self._system = system_prompt(course)
+        self._system = system_prompt(site)
         self._client: anthropic.Anthropic | None = None
 
     @property
@@ -176,29 +166,23 @@ class Agent:
             "total_cells": snap["total_cells"],
             "total_area_m2": snap["total_area_m2"],
             "groups": [
-                {k: g[k] for k in ("id", "label", "cell_count", "area_m2", "size_m", "holes", "farthest_from_dock_m", "preview")}
+                {k: g[k] for k in ("id", "label", "cell_count", "area_m2", "size_m", "areas", "farthest_from_dock_m", "preview")}
                 for g in snap["groups"]
             ],
             "route": snap["route"],
         }
 
     def run_tool(self, name: str, args: dict, actions: list[dict]) -> dict:
-        if name == "list_holes":
-            return {"holes": self.course.hole_summary()}
+        if name == "list_areas":
+            return {"areas": self.site.area_summary()}
         if name == "select_area":
-            hole = int(args["hole"])
-            feature = args["feature"]
-            if hole not in self.course.holes:
-                return {"error": f"Hole {hole} is not on this map. Holes 1-9 only."}
-            if feature not in FEATURES:
-                return {"error": f"Unknown feature {feature!r}. Use one of {FEATURES}."}
-            if self.course.holes[hole].area(feature) is None:
-                return {"error": f"Hole {hole} has no mapped {feature}. Try 'corridor'."}
-            width = float(args.get("corridor_width_m") or DEFAULT_CORRIDOR_M)
-            cells = self.course.feature_cells(hole, feature, width)
+            ids, err = self._area_ids(args.get("areas"))
+            if err:
+                return err
+            cells = set().union(*[self.site.area_cells(a) for a in ids])
             mode = args.get("mode", "add")
             changed = self.state.edit("remove" if mode == "remove" else "add", cells)
-            return {"cells_in_feature": len(cells), "cells_changed": changed, **self._groups_brief()}
+            return {"cells_in_areas": len(cells), "cells_changed": changed, **self._groups_brief()}
         if name == "clear_selection":
             n = self.state.clear()
             self.state.clear_previews()
@@ -208,14 +192,14 @@ class Agent:
         if name == "focus_map":
             bounds = self._focus_bounds(args)
             if bounds is None:
-                return {"error": "Nothing to focus on: no such hole or group, or the selection is empty."}
+                return {"error": "Nothing to focus on: no such area or group, or the selection is empty."}
             actions.append({"type": "focus", "bounds": bounds})
             return {"ok": True}
         if name == "plan_scan":
             return self._plan_scan(args, actions)
         if name == "get_tasks":
             return self._tasks_brief()
-        if name == "plan_repair":
+        if name == "plan_confirm":
             if self.tasks is None:
                 return {"error": "The task queue isn't available."}
             if self.tasks.running:
@@ -234,25 +218,23 @@ class Agent:
     def _plan_scan(self, args: dict, actions: list[dict]) -> dict:
         from shapely.ops import unary_union
 
-        holes = sorted({int(h) for h in args["holes"]})
-        feature = args.get("feature") or "fairway"
-        bad = [h for h in holes if h not in self.course.holes or self.course.holes[h].area(feature) is None]
-        if bad:
-            return {"error": f"No mapped {feature} on hole(s) {bad}. Holes 1-9 only; try 'corridor'."}
+        ids, err = self._area_ids(args.get("areas"))
+        if err:
+            return err
         model = self.tasks.model if self.tasks is not None else None
-        per_hole = []
+        per_area = []
         cells_all: set = set()
-        for h in holes:
-            cells = self.course.feature_cells(h, feature)
+        for h in ids:
+            cells = self.site.area_cells(h)
             cells_all |= cells
             if model is not None:
-                probe = MissionState(self.course)
+                probe = MissionState(self.site)
                 probe.edit("add", cells)
                 probe.preview()
                 r = probe.route()
                 if r:
                     e = estimate_leg(model, r["waypoints"][1:-1], 0.0, model.cruise_alt_m)
-                    per_hole.append({"hole": h, "route_m": round(r["total_m"]), "mah": round(e.mah), "minutes": round(e.time_s / 60, 1)})
+                    per_area.append({"area": h, "route_m": round(r["total_m"]), "mah": round(e.mah), "minutes": round(e.time_s / 60, 1)})
         self.state.clear()
         self.state.clear_previews()
         self.state.edit("add", cells_all)
@@ -261,9 +243,9 @@ class Agent:
         if not route:
             return {"error": "Nothing to scan there."}
         actions.append({"type": "preview", "group_ids": done})
-        parts = [self.course.holes[h].line.buffer(25) for h in holes]
-        actions.append({"type": "focus", "bounds": self.course.lonlat_bounds(unary_union(parts))})
-        out: dict[str, Any] = {"holes": holes, "feature": feature, "route_m": round(route["total_m"]), "groups": len(done)}
+        parts = [self.site.areas[h].geom.buffer(15) for h in ids]
+        actions.append({"type": "focus", "bounds": self.site.lonlat_bounds(unary_union(parts))})
+        out: dict[str, Any] = {"areas": ids, "route_m": round(route["total_m"]), "groups": len(done)}
         if model is not None:
             e = estimate_leg(model, route["waypoints"][1:-1], 0.0, model.cruise_alt_m)
             out.update(
@@ -271,12 +253,19 @@ class Agent:
                 est_mah=round(e.mah),
                 usable_mah_per_battery=round(model.usable_mah),
                 fits_one_battery=e.mah <= model.usable_mah,
-                per_hole=per_hole,
+                per_area=per_area,
                 note="Scans fly as one flight with no charge stops. Energy is an uncalibrated estimate.",
             )
         if self.field is not None:
             out["camera_footprint_m"] = self.field.snapshot()["camera"]["footprint_m"]
         return out
+
+    def _area_ids(self, raw) -> tuple[list[int], dict | None]:
+        ids = sorted({int(a) for a in (raw or [])})
+        bad = [a for a in ids if a not in self.site.areas]
+        if not ids or bad:
+            return [], {"error": f"No survey area {bad or ids}. Areas: {sorted(self.site.areas)}."}
+        return ids, None
 
     def _tasks_brief(self) -> dict:
         if self.tasks is None:
@@ -296,7 +285,7 @@ class Agent:
             f = self.field.snapshot()
             # Only what a real drone would know: how many it found. Misses and true
             # positions are the simulation's ground truth, shown to the user, not to you.
-            out["scan"] = {"scans_flown": f["scans"], "scanning": f["scanning"], "divots_found": f["found"]}
+            out["scan"] = {"scans_flown": f["scans"], "scanning": f["scanning"], "suspects_found": f["found"]}
         return out
 
     def _focus_bounds(self, args: dict) -> list[float] | None:
@@ -304,18 +293,17 @@ class Agent:
 
         from .planner import cells_polygon
 
-        if args.get("hole"):
-            h = self.course.holes.get(int(args["hole"]))
-            if h is None:
+        if args.get("areas"):
+            ids = [int(a) for a in args["areas"] if int(a) in self.site.areas]
+            if not ids:
                 return None
-            parts = [h.line.buffer(25)] + ([h.fairway] if h.fairway is not None else []) + ([h.green] if h.green is not None else [])
-            return self.course.lonlat_bounds(unary_union(parts))
+            return self.site.lonlat_bounds(unary_union([self.site.areas[a].geom.buffer(15) for a in ids]))
         with self.state.lock:
             ids = args.get("group_ids") or list(self.state.groups)
             cells = set().union(*[self.state.groups[g] for g in ids if g in self.state.groups]) if ids else set()
         if not cells:
             return None
-        return self.course.lonlat_bounds(cells_polygon(cells).buffer(15))
+        return self.site.lonlat_bounds(cells_polygon(cells).buffer(15))
 
     # -- loop ----------------------------------------------------------------
     def chat(self, text: str) -> dict:

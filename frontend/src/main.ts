@@ -1,7 +1,7 @@
 import maplibregl, { GeoJSONSource, LngLatBoundsLike, Map as MLMap } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./style.css";
-import { api, AgentReply, CourseInfo, Group, MissionState, Telemetry } from "./api";
+import { api, AgentReply, SiteInfo, Group, MissionState, Telemetry } from "./api";
 import { LocalFrame } from "./geo";
 import { Flight3D } from "./view3d";
 import { Dashboard } from "./layout";
@@ -13,10 +13,10 @@ const PALETTE = ["#22d3ee", "#f472b6", "#facc15", "#a78bfa", "#fb923c", "#4ade80
 const groupColor = (id: number) => PALETTE[(id - 1) % PALETTE.length];
 
 const SUGGESTIONS = [
-  "Survey the fairway on hole 4",
-  "Add hole 5's fairway. What's the total area?",
-  "Plan a divot scan of hole 1",
-  "Plan the repair run for what we found",
+  "Survey the west field",
+  "Add the east field. What's the total area?",
+  "Plan a sweep of the east field",
+  "Plan the confirm run for what we found",
   "Clear the selection",
 ];
 
@@ -29,7 +29,7 @@ const fmtTime = (s: number) => {
 };
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-let course: CourseInfo;
+let site: SiteInfo;
 let frame: LocalFrame;
 let map: MLMap;
 let state: MissionState | null = null;
@@ -46,7 +46,7 @@ function emptyFC(): GeoJSON.FeatureCollection {
 function buildMap() {
   map = new maplibregl.Map({
     container: "map",
-    center: [course.dock.lon, course.dock.lat],
+    center: [site.dock.lon, site.dock.lat],
     zoom: 16.3,
     maxZoom: 21,
     maxPitch: 75,
@@ -88,7 +88,7 @@ function buildMap() {
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
   map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
   map.on("load", () => {
-    addCourseLayers();
+    addSiteLayers();
     addDynamicLayers();
     addTaskLayers(map);
     addMarkers();
@@ -100,31 +100,28 @@ function buildMap() {
       const [x, y] = frame.toXY(d.lon, d.lat);
       return { x, y, color: d.color, kind: d.kind };
     })));
-    map.fitBounds(courseBounds(), { padding: 40, duration: 0 });
+    map.fitBounds(siteBounds(), { padding: 40, duration: 0 });
     updateGrid();
     if (state) renderState(state);
   });
   map.on("moveend", updateGrid);
 }
 
-function courseBounds(): LngLatBoundsLike {
-  const [i0, j0, i1, j1] = course.cell_bounds;
+function siteBounds(): LngLatBoundsLike {
+  const [i0, j0, i1, j1] = site.cell_bounds;
   const a = frame.toLonLat(i0 * frame.cellM, j0 * frame.cellM);
   const b = frame.toLonLat(i1 * frame.cellM, j1 * frame.cellM);
   return [a, b];
 }
 
-function addCourseLayers() {
-  map.addSource("course", { type: "geojson", data: course.features });
+function addSiteLayers() {
+  map.addSource("site", { type: "geojson", data: site.features });
   const kind = (k: string | string[]): maplibregl.FilterSpecification =>
     Array.isArray(k) ? ["in", ["get", "kind"], ["literal", k]] : ["==", ["get", "kind"], k];
-  map.addLayer({ id: "fairway-fill", type: "fill", source: "course", filter: kind("fairway"), paint: { "fill-color": "#86efac", "fill-opacity": 0.12 } });
-  map.addLayer({ id: "fairway-line", type: "line", source: "course", filter: kind("fairway"), paint: { "line-color": "#bbf7d0", "line-width": 1.2, "line-opacity": 0.8 } });
-  map.addLayer({ id: "green-line", type: "line", source: "course", filter: kind("green"), paint: { "line-color": "#4ade80", "line-width": 1.5 } });
-  map.addLayer({ id: "tee-line", type: "line", source: "course", filter: kind("tee"), paint: { "line-color": "#e2e8f0", "line-width": 1, "line-opacity": 0.7 } });
-  map.addLayer({ id: "bunker-line", type: "line", source: "course", filter: kind("bunker"), paint: { "line-color": "#fde68a", "line-width": 1, "line-opacity": 0.8 } });
-  map.addLayer({ id: "water-line", type: "line", source: "course", filter: kind(["water_hazard", "water"]), paint: { "line-color": "#38bdf8", "line-width": 1.2 } });
-  map.addLayer({ id: "hole-line", type: "line", source: "course", filter: kind("hole"), paint: { "line-color": "#ffffff", "line-width": 1.2, "line-dasharray": [2, 3], "line-opacity": 0.7 } });
+  map.addLayer({ id: "area-fill", type: "fill", source: "site", filter: kind("area"), paint: { "fill-color": "#86efac", "fill-opacity": 0.1 } });
+  map.addLayer({ id: "area-line", type: "line", source: "site", filter: kind("area"), paint: { "line-color": "#bbf7d0", "line-width": 1.5, "line-opacity": 0.9 } });
+  map.addLayer({ id: "parking-line", type: "line", source: "site", filter: kind("parking"), paint: { "line-color": "#cbd5e1", "line-width": 1, "line-dasharray": [2, 2], "line-opacity": 0.6 } });
+  map.addLayer({ id: "building-line", type: "line", source: "site", filter: kind("building"), paint: { "line-color": "#fbbf24", "line-width": 1, "line-opacity": 0.7 } });
 }
 
 function addDynamicLayers() {
@@ -152,7 +149,7 @@ let droneMarker: maplibregl.Marker;
 function addMarkers() {
   const dock = document.createElement("div");
   dock.className = "dock-marker";
-  dock.title = course.dock.label;
+  dock.title = site.dock.label;
   dock.innerHTML = "<span>DOCK</span>";
   // Marker elements sit inside the map container, so their clicks would also
   // reach the map and toggle the grid cell under the dock. Stop that, and show
@@ -162,25 +159,25 @@ function addMarkers() {
   }
   dock.addEventListener("click", () => {
     new maplibregl.Popup({ offset: 14, maxWidth: "240px" })
-      .setLngLat([course.dock.lon, course.dock.lat])
-      .setHTML(`<b>${esc(course.dock.label)}</b><div>${course.dock.lat.toFixed(6)}, ${course.dock.lon.toFixed(6)}</div><div class="muted">Grid origin: cell (0, 0) starts here.</div>`)
+      .setLngLat([site.dock.lon, site.dock.lat])
+      .setHTML(`<b>${esc(site.dock.label)}</b><div>${site.dock.lat.toFixed(6)}, ${site.dock.lon.toFixed(6)}</div><div class="muted">Grid origin: cell (0, 0) starts here.</div>`)
       .addTo(map);
   });
-  new maplibregl.Marker({ element: dock }).setLngLat([course.dock.lon, course.dock.lat]).addTo(map);
+  new maplibregl.Marker({ element: dock }).setLngLat([site.dock.lon, site.dock.lat]).addTo(map);
 
-  for (const f of course.features.features) {
-    if (f.properties?.kind !== "hole_label") continue;
+  for (const f of site.features.features) {
+    if (f.properties?.kind !== "area_label") continue;
     const el = document.createElement("div");
-    el.className = "hole-marker";
-    el.textContent = String(f.properties.hole);
-    el.title = `Hole ${f.properties.hole} tee`;
+    el.className = "area-marker";
+    el.textContent = String(f.properties.area);
+    el.title = `Area ${f.properties.area}: ${f.properties.name}`;
     new maplibregl.Marker({ element: el }).setLngLat((f.geometry as GeoJSON.Point).coordinates as [number, number]).addTo(map);
   }
 
   const drone = document.createElement("div");
   drone.className = "drone-marker";
   drone.innerHTML = `<svg viewBox="0 0 24 24" width="26" height="26"><path d="M12 2 L19 20 L12 16 L5 20 Z" fill="#f8fafc" stroke="#0f172a" stroke-width="1.5"/></svg>`;
-  droneMarker = new maplibregl.Marker({ element: drone, rotationAlignment: "map" }).setLngLat([course.dock.lon, course.dock.lat]);
+  droneMarker = new maplibregl.Marker({ element: drone, rotationAlignment: "map" }).setLngLat([site.dock.lon, site.dock.lat]);
 }
 
 // ---------------------------------------------------------------- grid
@@ -193,7 +190,7 @@ function updateGrid() {
     return;
   }
   const b = map.getBounds();
-  const [ci0, cj0, ci1, cj1] = course.cell_bounds;
+  const [ci0, cj0, ci1, cj1] = site.cell_bounds;
   const [vi0, vj0] = frame.cellOf(b.getWest(), b.getSouth());
   const [vi1, vj1] = frame.cellOf(b.getEast(), b.getNorth());
   const i0 = Math.max(ci0, vi0), i1 = Math.min(ci1 + 1, vi1 + 1);
@@ -264,7 +261,7 @@ function groupCard(g: Group): string {
   const p = g.preview;
   return `<div class="group" data-focus="${g.id}" title="Click to zoom to ${g.label}">
     <div class="group-head"><span class="swatch" style="background:${groupColor(g.id)}"></span><b>${g.label}</b>
-      <span class="muted">${g.holes.length ? "hole " + g.holes.join(", ") : "off-fairway"}</span></div>
+      <span class="muted">${g.areas.length ? "area " + g.areas.join(", ") : "outside the survey areas"}</span></div>
     <div class="stats">
       <div><span>Cells</span>${fmtInt(g.cell_count)}</div>
       <div><span>Area</span>${fmtInt(g.area_m2)} m²</div>
@@ -290,7 +287,7 @@ async function edit(op: string, cells: [number, number][] = [], box?: [number, n
 }
 
 function inGrid([i, j]: [number, number]) {
-  const [i0, j0, i1, j1] = course.cell_bounds;
+  const [i0, j0, i1, j1] = site.cell_bounds;
   return i >= i0 && i <= i1 && j >= j0 && j <= j1;
 }
 
@@ -353,7 +350,7 @@ function showCellPopup([i, j]: [number, number]) {
     <div class="muted">${offset((i + 0.5) * c, "E", "W")} · ${offset((j + 0.5) * c, "N", "S")} of the dock</div>
     <div>${center[1].toFixed(6)}, ${center[0].toFixed(6)}</div>
     <div>${group ? group.label : "Not selected"}</div>
-    <div class="w3w">${course.w3w_configured ? `<button class="small">Get what3words</button>` : `<span class="muted">what3words not configured</span>`}</div>`;
+    <div class="w3w">${site.w3w_configured ? `<button class="small">Get what3words</button>` : `<span class="muted">what3words not configured</span>`}</div>`;
   const popup = new maplibregl.Popup({ closeButton: true, maxWidth: "260px" }).setLngLat(center).setDOMContent(el).addTo(map);
   el.querySelector("button")?.addEventListener("click", async () => {
     const out = el.querySelector(".w3w")!;
@@ -431,10 +428,10 @@ function setupChat() {
     addChat("agent", "New conversation. The selection on the map is unchanged.");
   });
   sug.appendChild(reset);
-  if (!course.agent.configured) {
+  if (!site.agent.configured) {
     addChat("error", "The agent is off: add ANTHROPIC_API_KEY to backend/.env and restart the backend. Manual selection still works.");
   } else {
-    addChat("agent", `Hi! Ask me to survey part of holes 1–9, for example “survey the fairway on hole 4”.`);
+    addChat("agent", `Hi! Ask me to survey part of the field, for example “survey the west field”.`);
   }
 }
 
@@ -589,7 +586,7 @@ function setView(mode: ViewMode) {
 // boxes. Satellite: Google photorealistic 3D tiles (with a key); the boxes show
 // while they load and stay if Google fails. Nothing 3D is fetched until the
 // first switch to 3D or Chase, and Google is never contacted under Map.
-const GROUND_OVERLAYS = ["fairway-fill", "fairway-line", "green-line", "tee-line", "bunker-line", "water-line", "hole-line",
+const GROUND_OVERLAYS = ["area-fill", "area-line", "parking-line", "building-line",
   "cells-fill", "cells-outline", "route-transit", "path-casing", "path", "trail", "legs-planned", "legs-flown", "placed", "divots"];
 let buildingsRequested = false;
 let basemap: "satellite" | "map" = "satellite";
@@ -617,8 +614,8 @@ function setup3dWorld(on: boolean) {
       if (fc.error) toast(fc.error);
     }).catch((e) => toast(`Buildings: ${(e as Error).message}`));
   }
-  if (on && basemap === "satellite" && course.google_3d_key && !flight3d.photoreal) {
-    const pr = flight3d.enablePhotoreal(course.google_3d_key);
+  if (on && basemap === "satellite" && site.google_3d_key && !flight3d.photoreal) {
+    const pr = flight3d.enablePhotoreal(site.google_3d_key);
     pr.onStatus = (s) => {
       photorealNote = s === "failed" ? pr.error : "";
       if (s === "failed") toast(pr.error);
@@ -663,7 +660,7 @@ function updateLegend() {
     ? "Map: OpenStreetMap with OSM building footprints (heights estimated). Satellite switches to Google photorealistic 3D."
     : real ? "Satellite: Google photorealistic 3D, ground set to the dock's height"
     : st === "loading" ? "Loading Google photorealistic 3D… (OSM building boxes meanwhile)"
-    : !course.google_3d_key ? "Satellite imagery with OSM building boxes (no Google key set for photorealistic 3D)"
+    : !site.google_3d_key ? "Satellite imagery with OSM building boxes (no Google key set for photorealistic 3D)"
     : "Satellite imagery with OSM building boxes";
   $("#legend-3d").innerHTML = `<b>3D view</b> · altitudes to scale${real ? "" : ", ground flat at the dock"}<br>
     <span class="key white"></span>flown track (from telemetry) · <span class="key cyan"></span>planned passes at ${alt} m<br>
@@ -719,14 +716,14 @@ function toast(msg: string) {
 // ---------------------------------------------------------------- boot
 async function boot() {
   try {
-    course = await api.course();
+    site = await api.site();
   } catch (e) {
-    $("#course-name").textContent = `Backend not reachable: ${(e as Error).message}`;
+    $("#site-name").textContent = `Backend not reachable: ${(e as Error).message}`;
     return;
   }
-  frame = new LocalFrame(course.frame.lat0, course.frame.lon0, course.frame.cell_m);
-  $("#course-name").textContent = `${course.name} · dock at hole 1 tee`;
-  $("#model-chip").textContent = course.agent.model;
+  frame = new LocalFrame(site.frame.lat0, site.frame.lon0, site.frame.cell_m);
+  $("#site-name").textContent = `${site.name} · dock on the south edge`;
+  $("#model-chip").textContent = site.agent.model;
   new Dashboard($("#dock"));
   setupPanels();
   buildMap();

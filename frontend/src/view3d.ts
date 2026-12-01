@@ -376,7 +376,7 @@ export class Flight3D implements CustomLayerInterface {
     this.lastFrame = now;
     let moving = false;
 
-    // Enlarge the drone and dock so they stay visible from a golf-hole view.
+    // Enlarge the drone and dock so they stay visible from a whole-field view.
     const mPerPx = 40075016.686 * Math.cos((this.frame.lat0 * Math.PI) / 180) / (512 * 2 ** this.map.getZoom());
     const enlarge = Math.min(MAX_ENLARGE, Math.max(1, (MIN_PX * mPerPx) / (2 * ARM_M)));
     this.drone.scale.setScalar(enlarge);
