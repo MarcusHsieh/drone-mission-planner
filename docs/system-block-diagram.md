@@ -363,9 +363,11 @@ flowchart LR
   UI <-. "HTTPS map tiles" .-> TILES["Esri imagery, OSM tiles,<br/>Google 3D tiles"]
 ```
 
-Key rule from the [design decisions](decisions.md): the agent plans sweeps
-and confirm runs but never starts a flight. A person approves every flight,
-including each module swap.
+Key rule from the [design decisions](decisions.md) (D15): a person approves
+every flight, including each module swap. The agent plans sweeps and confirm
+runs, and starts one only when the user's own message asks for a plan it
+already offered (for example typing "go"), once per offer. Automatic updates
+never start a flight, and `AGENT_CAN_FLY=0` turns this off.
 
 ### Fusion: from readings to a probability
 
