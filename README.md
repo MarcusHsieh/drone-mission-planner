@@ -262,7 +262,7 @@ SITL_TEST=1 uv run pytest tests/test_sitl_flight.py -s
 
 CI (`.github/workflows/ci.yml`) does the same on every PR and push to
 `main`: the backend tests, then the east field flown on SITL at 10x speed
-and a 14-suspect queue flown in legs with charge stops. The SITL
+and a 24-suspect queue flown in legs with charge stops. The SITL
 image is kept in the GitHub Actions cache, so it only recompiles when
 `sitl/` changes.
 
