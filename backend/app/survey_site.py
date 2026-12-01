@@ -34,6 +34,10 @@ SLUG = "ucr-field"  # keys the local caches (what3words, buildings) to this site
 DOCK_LAT = 33.978270
 DOCK_LON = -117.319120
 DOCK_ALT_M = 345.0
+# Geoid height (EGM96) near Riverside, about -35 m: the ellipsoid sits 35 m
+# above sea level here. Google's 3D tiles are in ellipsoid heights, so the 3D
+# view starts from DOCK_ALT_M + DOCK_GEOID_M and then measures the mesh.
+DOCK_GEOID_M = -35.0
 DOCK_LABEL = "Dock (south edge of the field)"
 
 # Survey areas, by OSM way: (id, name).

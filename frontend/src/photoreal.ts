@@ -18,8 +18,10 @@ import { GLTFExtensionsPlugin, GoogleCloudAuthPlugin, TileCompressionPlugin, Til
 
 export type PhotorealStatus = "loading" | "ready" | "failed";
 
-/** Ground at the dock, meters above the WGS84 ellipsoid: 140 m above sea level, geoid about -32 m here. Refined from the mesh. */
-const DOCK_ELLIPSOID_HEIGHT_M = 108;
+/** The first ground fix searches this far above and below the starting guess (a wrong site height, or a large geoid error). */
+const FIRST_FIX_RANGE_M = 1000;
+/** Later fixes only accept small corrections, so a roof or tree under the dock can't move the ground. */
+const FIX_RANGE_M = 80;
 const DEG = Math.PI / 180;
 
 export class Photoreal {
@@ -29,12 +31,14 @@ export class Photoreal {
   error = "";
   onStatus?: (s: PhotorealStatus) => void;
 
-  private groundH = DOCK_ELLIPSOID_HEIGHT_M;
+  private groundH: number;
   private groundFixes = 0;
   private readonly lodCamera = new THREE.PerspectiveCamera();
   private readonly raycaster = new THREE.Raycaster();
 
-  constructor(apiKey: string, private readonly lat0: number, private readonly lon0: number) {
+  /** groundEllipsoidM: the dock's ground above the WGS84 ellipsoid (from the backend's site), refined from the mesh. */
+  constructor(apiKey: string, private readonly lat0: number, private readonly lon0: number, groundEllipsoidM: number) {
+    this.groundH = groundEllipsoidM;
     const tiles = new TilesRenderer();
     tiles.registerPlugin(new GoogleCloudAuthPlugin({ apiToken: apiKey, autoRefreshToken: true }));
     tiles.registerPlugin(new TileCompressionPlugin());
@@ -86,11 +90,14 @@ export class Photoreal {
   /** Measure where the mesh's ground is under the dock and move it to z = 0 (a few times, as finer tiles arrive). */
   private fixGround() {
     if (this.groundFixes >= 6) return;
-    this.raycaster.set(new THREE.Vector3(0, 0, 300), new THREE.Vector3(0, 0, -1));
+    const range = this.groundFixes === 0 ? FIRST_FIX_RANGE_M : FIX_RANGE_M;
+    this.raycaster.set(new THREE.Vector3(0, 0, range), new THREE.Vector3(0, 0, -1));
+    this.raycaster.far = 2 * range;
     const hit = this.raycaster.intersectObject(this.group, true)[0];
+    this.raycaster.far = Infinity;
     if (!hit) return;
     const dz = hit.point.z;
-    if (Math.abs(dz) > 80) return; // not the ground near the dock
+    if (Math.abs(dz) > range) return; // not the ground near the dock
     this.groundFixes++;
     if (Math.abs(dz) > 0.05) {
       this.groundH += dz;

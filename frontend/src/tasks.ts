@@ -100,6 +100,8 @@ export function addTaskLayers(m: MLMap): void {
   m.addLayer({
     id: "placed", type: "circle", source: "placed",
     paint: {
+      // Flat on the ground when the map is tilted (the default faces the camera).
+      "circle-pitch-alignment": "map",
       "circle-radius": ["interpolate", ["linear"], ["zoom"], 15, 5, 19, 11],
       "circle-color": "rgba(0,0,0,0)",
       "circle-stroke-color": ["get", "color"],
@@ -111,6 +113,7 @@ export function addTaskLayers(m: MLMap): void {
   m.addLayer({
     id: "divots", type: "circle", source: "divots",
     paint: {
+      "circle-pitch-alignment": "map",
       "circle-radius": ["interpolate", ["linear"], ["zoom"], 15, 4, 19, 8],
       "circle-color": ["get", "color"],
       "circle-stroke-color": "#0f172a",

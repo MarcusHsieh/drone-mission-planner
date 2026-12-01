@@ -615,7 +615,7 @@ function setup3dWorld(on: boolean) {
     }).catch((e) => toast(`Buildings: ${(e as Error).message}`));
   }
   if (on && basemap === "satellite" && site.google_3d_key && !flight3d.photoreal) {
-    const pr = flight3d.enablePhotoreal(site.google_3d_key);
+    const pr = flight3d.enablePhotoreal(site.google_3d_key, site.dock.ellipsoid_m);
     pr.onStatus = (s) => {
       photorealNote = s === "failed" ? pr.error : "";
       if (s === "failed") toast(pr.error);
@@ -638,6 +638,14 @@ function applyWorldLayers() {
   // Flat overlays would be painted across the mesh's trees and roofs; the 3D
   // route and track carry the plan there.
   for (const id of GROUND_OVERLAYS) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", real ? "none" : "visible");
+  // In 3D the scene draws suspects as pins and hidden targets as rings, so the
+  // flat circles would show twice. Keep them on the map, but invisible, so
+  // clicking a suspect still opens its popup.
+  for (const id of ["placed", "divots"]) {
+    if (!map.getLayer(id)) continue;
+    map.setPaintProperty(id, "circle-opacity", threeD ? 0 : 1);
+    map.setPaintProperty(id, "circle-stroke-opacity", threeD ? 0 : id === "placed" ? 0.9 : 1);
+  }
   $("#map").classList.toggle("photoreal", real);
   const attr = $("#google-attribution");
   attr.hidden = !real;
